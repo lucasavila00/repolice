@@ -17,7 +17,7 @@ the answer back. A person signs in with the OIDC issuer of the install, and sees
 | --- | --- |
 | `push` | It gives a command, `repolice push <url>`, which finds the checks in a checkout and sends them here. The URL works for five minutes. The same check never comes two times, and a task that waits goes away when its rule or package changed or is not there now |
 | `take` | It gives the next task of a repository and its prompt. Nobody else gets it for two hours |
-| `done` | It checks the form of the answer and saves it. The places of a `suspect` task become reports, and the open reports of this rule and package become a `review` task. A report that was wrong does not come back |
+| `done` | It checks the form of the answer and saves it. The places of a `suspect` task become reports, and the open reports of this rule and package become a `review` task, which two AIs do. The reports on which the two do not agree become a `decide` task, for a strong model. A report that was wrong does not come back |
 | `fail` | It gives a task back with the reason, for another AI. After three attempts, the task ends |
 | `release` | It puts the task of a cancelled agent back in the queue, by its number. The old ticket stops, and this is no failure |
 | `reports` | It lists the checked reports that are open |

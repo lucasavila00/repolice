@@ -77,7 +77,7 @@ struct PushInput {
 struct TakeInput {
     /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
-    /// Only tasks of this kind. suspect: find places, for a cheap model. review: check the reports of these places, for a strong model. With none, the next task of each kind.
+    /// Only tasks of this kind. suspect: find places, for a cheap model. review: check the reports of these places, for a cheap model; each one is done two times. decide: the reports on which the two reviews do not agree, for a strong model. With none, the next task of each kind.
     kind: Option<Kind>,
 }
 
@@ -277,19 +277,20 @@ impl Tools {
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
-    let Taken { kind, ticket, task: Task { commit, check, .. }, reports } = task;
+    let Taken { kind, ticket, task: Task { commit, check, before, .. }, reports } = task;
     let Check { rule, package, .. } = check;
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
          Rule: repolice/rules/{rule}.md\nPackage: {package}\n"
     );
-    let prompt = match kind {
-        Kind::Suspect => include_str!("../prompts/suspect.md"),
-        Kind::Review => {
-            let reports = serde_json::to_string_pretty(reports)?;
-            text += &format!("Judgements: {package}/repolice-judgements.md\nReports:\n{reports}\n");
-            include_str!("../prompts/review.md")
-        }
-    };
-    Ok(format!("{text}\n{prompt}"))
+    if *kind == Kind::Suspect {
+        return Ok(format!("{text}\n{}", include_str!("../prompts/suspect.md")));
+    }
+    let reports = serde_json::to_string_pretty(reports)?;
+    text += &format!("Judgements: {package}/repolice-judgements.md\nReports:\n{reports}\n");
+    if *kind == Kind::Decide {
+        let before = serde_json::to_string_pretty(before)?;
+        text += &format!("The two reviews:\n{before}\n\n{}", include_str!("../prompts/decide.md"));
+    }
+    Ok(format!("{text}\n{}", include_str!("../prompts/review.md")))
 }

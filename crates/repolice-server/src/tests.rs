@@ -139,7 +139,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     let no_reason = Answer::Outcomes(vec![right(), Outcome::Wrong(" ".to_owned())]);
     let refused = answer(&database, &review, no_reason).await.unwrap_err();
     assert_eq!(refused, "A text of the answer is empty.");
-    answer(&database, &review, Answer::Outcomes(vec![right(), wrong()])).await.unwrap();
+    agree(&database, &review, vec![right(), wrong()]).await;
 
     assert!(next(&database, None).await.is_none());
     let (reports, waiting) = checked(&database, SHOP, Some("crates/list")).await.unwrap();
@@ -164,6 +164,47 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     assert_eq!(seen(Find { sentence, page: Some(1), ..wrong }).await, ["b.rs"]);
 }
 
+/// Two reviews that say the same.
+async fn agree(database: &PgPool, first: &Taken, outcomes: Vec<Outcome>) {
+    answer(database, first, Answer::Outcomes(outcomes.clone())).await.unwrap();
+    let second = next(database, Some(Kind::Review)).await.unwrap();
+    assert_eq!(files(&second), files(first));
+    answer(database, &second, Answer::Outcomes(outcomes)).await.unwrap();
+}
+
+#[sqlx::test]
+async fn a_strong_model_decides_only_what_two_reviews_do_not_agree_on(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    let suspect = next(&database, None).await.unwrap();
+    let places = vec![place("a.rs"), place("b.rs"), place("c.rs")];
+    answer(&database, &suspect, found(places)).await.unwrap();
+
+    let first = next(&database, None).await.unwrap();
+    let outcomes = Answer::Outcomes(vec![right(), right(), wrong()]);
+    answer(&database, &first, outcomes).await.unwrap();
+    // One review is not enough.
+    assert_eq!(checked(&database, SHOP, None).await.unwrap().1, 3);
+    let second = next(&database, None).await.unwrap();
+    assert_eq!((second.kind, files(&second)), (Kind::Review, vec!["a.rs", "b.rs", "c.rs"]));
+    let outcomes = Answer::Outcomes(vec![right(), wrong(), wrong()]);
+    answer(&database, &second, outcomes).await.unwrap();
+
+    let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
+    assert_eq!((open.len(), &*open[0].file, waiting), (1, "a.rs", 1));
+    assert!(next(&database, Some(Kind::Review)).await.is_none());
+    let decide = next(&database, None).await.unwrap();
+    assert_eq!((decide.kind, files(&decide)), (Kind::Decide, vec!["b.rs"]));
+    assert!(matches!(
+        decide.task.before.iter().map(Vec::as_slice).collect::<Vec<_>>()[..],
+        [[Outcome::Right(_)], [Outcome::Wrong(_)]]
+    ));
+    answer(&database, &decide, Answer::Outcomes(vec![right()])).await.unwrap();
+    let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
+    assert_eq!((open.len(), waiting), (2, 0));
+    assert!(next(&database, None).await.is_none());
+}
+
 #[sqlx::test]
 async fn only_a_new_review_closes_a_report(database: PgPool) {
     tables(&database).await;
@@ -185,7 +226,7 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
         reports.into_iter().map(|report| report.file).collect::<Vec<_>>()
     };
     let review = reviewed("p1", &["a.rs", "b.rs"]).await.unwrap();
-    answer(&database, &review, Answer::Outcomes(vec![right(), wrong()])).await.unwrap();
+    agree(&database, &review, vec![right(), wrong()]).await;
 
     // The wrong one does not come back. The right one has a review again, also when nobody found it.
     assert_eq!(files(&reviewed("p2", &["b.rs"]).await.unwrap()), ["a.rs"]);
@@ -194,13 +235,13 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
     assert_eq!(files(&review), ["a.rs", "c.rs"]);
     assert_eq!((&*review.reports[0].state, &*review.reports[1].state), ("right", "initial"));
     let closed = Outcome::Closed("It has a check now.".to_owned());
-    answer(&database, &review, Answer::Outcomes(vec![closed, right()])).await.unwrap();
+    agree(&database, &review, vec![closed, right()]).await;
     assert_eq!(open().await, ["c.rs"]);
 
     // The correction went away.
     let review = reviewed("p4", &["a.rs"]).await.unwrap();
     assert_eq!(files(&review), ["a.rs", "c.rs"]);
-    answer(&database, &review, Answer::Outcomes(vec![right(), right()])).await.unwrap();
+    agree(&database, &review, vec![right(), right()]).await;
     assert_eq!(open().await, ["a.rs", "c.rs"]);
 }
 

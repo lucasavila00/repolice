@@ -1,13 +1,14 @@
 // The prompts for an AI that uses repolice. They say what an AI does not do by itself: one new subagent for each task, and
 // when to stop (`AGENTS.md`, "How to prompt another AI").
 
-export type Work = "push" | "suspect" | "review" | "reports";
+export type Work = "push" | "suspect" | "review" | "decide" | "reports";
 
 export const WORKS: readonly { readonly work: Work; readonly name: string; readonly about: string }[] = [
   { work: "push", name: "1. Add the checks", about: "Adds a task for each rule and package that changed." },
   { work: "suspect", name: "2. Find", about: "Finds the places that can break a rule. A cheap model is enough." },
-  { work: "review", name: "3. Review", about: "Says which reports are right. Use a strong model." },
-  { work: "reports", name: "4. Read the result", about: "Shows you the checked reports." },
+  { work: "review", name: "3. Review", about: "Says which reports are right, two times. A cheap model is enough." },
+  { work: "decide", name: "4. Decide", about: "Ends what the two reviews do not agree on. Use a strong model." },
+  { work: "reports", name: "5. Read the result", about: "Shows you the checked reports." },
 ];
 
 export interface Values {
@@ -25,8 +26,7 @@ export type Part = string | { readonly field: Field };
 
 const at = (field: Field): Part => ({ field });
 
-function tasks(kind: "suspect" | "review"): readonly Part[] {
-  const other = kind === "suspect" ? "review" : "suspect";
+function tasks(kind: "suspect" | "review" | "decide"): readonly Part[] {
   return [
     "First bring ",
     at("folder"),
@@ -40,7 +40,7 @@ function tasks(kind: "suspect" | "review"): readonly Part[] {
     `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}), reads the code in `,
     at("folder"),
     ", changes no file, calls done, and answers you in one line.\n\n",
-    `You take no task and read no code. Do no ${other} tasks. Commit nothing and open no pull request: the result is in the queue.`,
+    `You take no task and read no code. Do no tasks of another kind. Commit nothing and open no pull request: the result is in the queue.`,
   ];
 }
 
@@ -55,6 +55,7 @@ export const PROMPTS: Readonly<Record<Work, readonly Part[]>> = {
   ],
   suspect: tasks("suspect"),
   review: tasks("review"),
+  decide: tasks("decide"),
   reports: [
     "Call reports of the MCP server repolice for ",
     at("repository"),
