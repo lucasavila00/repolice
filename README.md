@@ -9,7 +9,7 @@ It is like an issue tracker with a filter:
 1. **Initial reports:** a cheap model finds the places that can break a rule.
 2. **Checked reports:** a strong model checks each one, and only the right ones stay.
 
-What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)).
+What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing. Only a new investigation closes a report: after the code changed, or after you wrote an answer to the report in your repository ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)).
 
 **Not yet:** today the second step still opens a pull request or an issue, and one wrong report stops its rule. [#20](https://github.com/lucasavila00/repolice/issues/20) changes this.
 
