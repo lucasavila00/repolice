@@ -1,189 +1,271 @@
-//! The pages: the board of `job-queue-board`, how to connect an AI, the consent of an MCP client, and a page that says one thing.
+//! The pages of the web app and their actions: the types, who can ask, and the handlers. `packages/repolice-web` draws them.
+//!
+//! `./contract.sh` writes the types and the paths for the browser.
 
 use std::sync::Arc;
 
-use axum::Form;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use aula_inertia::{
+    App, Fault, Let, Lets, Params, Props, Reply, Request, action_handler, away, failure,
+    page_handler, page_here, redirect,
+};
+use axum::extract;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
-use job_queue_board::{Look, Pause};
-use maud::{DOCTYPE, Html, html};
+use axum::routing::{MethodRouter, any};
+use job_queue_board::{Board, Job, Look};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+use url::{Url, form_urlencoded};
 
-use crate::answer::{Failure, found};
-use crate::paths::{AUTHORIZE, MCP};
-
+use self::routes::Handlers;
+use crate::answer::Failure;
+use crate::paths::MCP;
 use crate::server::Server;
+use crate::session;
 use crate::sign_in::{Person, Renewed};
 
-const BOARD: Html = Html::from_already_escaped_const(job_queue_board::STYLE);
-const STYLE: Html = Html::from_already_escaped_const(include_str!("style.css"));
-
-/// What a client asks of the person on the consent page.
-pub struct Asks {
-    pub client: String,
-    pub redirect_host: String,
-    /// Whether the client is on the computer of the person.
-    pub local: bool,
-    pub handle: String,
+/// Who can ask.
+mod who {
+    /// A person who signed in. Each other one gets the page with **Sign in**.
+    pub struct SignedIn;
 }
 
-fn page(title: &str, content: &Html) -> Response {
-    let page = html! {
-        (DOCTYPE)
-        html lang="en" {
-            head {
-                meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1";
-                title { (title) }
-                style { (STYLE) (BOARD) }
+#[derive(Clone, Copy)]
+pub enum Who {
+    SignedIn,
+}
+
+impl Who {
+    const fn needs_no_sign_in(&self) -> bool {
+        match self {
+            Self::SignedIn => false,
+        }
+    }
+}
+
+#[allow(dead_code, reason = "the macro makes more than a small app uses")]
+mod routes {
+    use super::{ConnectProps, JobPath, JobProps, Look, PauseQueue, QueueProps, SignOut, Who, who};
+
+    aula_inertia::routes! {
+        scope who: SignedIn, cache: Nobody {
+            page "/" => QUEUE(query: Look) -> QueueProps;
+            page "/jobs/{id}" => JOB(path: JobPath) -> JobProps;
+            page "/connect" => CONNECT() -> ConnectProps;
+            action "/actions/queue/pause" => PAUSE(body: PauseQueue);
+            action "/actions/sign-out" => SIGN_OUT(body: SignOut);
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize, TS)]
+pub struct JobPath {
+    id: i64,
+}
+
+/// Stops or starts a queue. It is the only control of a person: ADR 1.
+#[derive(Deserialize, TS)]
+pub struct PauseQueue {
+    queue: String,
+    stop: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(type = "Record<string, never>")]
+pub struct SignOut {}
+
+/// The page component and its props.
+macro_rules! components {
+    ($($name:literal: $(#[$docs:meta])* $props:ident { $($field:ident: $type:ty,)* })*) => {
+        $(
+            $(#[$docs])*
+            #[derive(Serialize, TS)]
+            #[serde(rename_all = "camelCase")]
+            pub struct $props { $(pub $field: $type,)* }
+
+            impl Props for $props {
+                const COMPONENT: &str = $name;
             }
-            body { (content) }
+        )*
+
+        #[cfg(test)]
+        fn declare_components(table: &mut aula_inertia::typescript::Declaration) {
+            $(table.line::<$props>($name);)*
         }
     };
-    ([("content-type", "text/html; charset=utf-8")], page.into_string()).into_response()
 }
 
-/// A page that says `text`.
-pub fn say(status: StatusCode, text: &str) -> Response {
-    let content = html! { main { h1 { "repolice" } p { (text) } p { a href="/" { "Home" } } } };
-    (status, page("repolice", &content)).into_response()
+components! {
+    "Queue": QueueProps { email: String, board: Board, look: Look, }
+    "Job": JobProps { email: String, job: Job, }
+    "Connect": ConnectProps { email: String, mcp: String, }
+    "Welcome": WelcomeProps { sign_in: String, }
+    "Error": ErrorProps { status: u16, message: String, }
+    "Authorize":
+        /// What a client asks of the person. `local`: the client is on the computer of the person.
+        AuthorizeProps { client: String, redirect_host: String, local: bool, handle: String, }
 }
 
-pub fn consent(asks: &Asks) -> Response {
-    let Asks { client, redirect_host, local, handle } = asks;
-    page(
-        "Allow an app · repolice",
-        &html! { main {
-            h1 { "Allow " (client) "?" }
-            p { "It can take tasks of the queue and answer them, with your name." }
-            p.quiet {
-                "It gets the access at " (redirect_host) @if *local { ", on this computer" } "."
+/// The state of the handlers.
+#[derive(Clone)]
+pub struct WebApp(pub Arc<Server>);
+
+impl App for WebApp {
+    type Error = ErrorProps;
+
+    fn version(&self) -> &str {
+        &self.0.web_app.version
+    }
+
+    fn url(&self) -> &Url {
+        &self.0.config.app_url.root
+    }
+
+    fn document(&self, page: &str) -> String {
+        self.0.web_app.document.replace("<!--page-->", page)
+    }
+
+    fn fault(&self, fault: Fault) -> (StatusCode, String) {
+        Failure(fault).told()
+    }
+
+    async fn error(&self, _: &Request, status: StatusCode, message: String) -> ErrorProps {
+        ErrorProps { status: status.as_u16(), message }
+    }
+}
+
+impl Lets<who::SignedIn> for WebApp {
+    type Asker = Person;
+
+    async fn let_in(
+        &self,
+        _: &who::SignedIn,
+        request: &Request,
+        _: &Params,
+    ) -> Result<Let<Person>, Reply> {
+        match self.0.person(&request.headers).await? {
+            Renewed::Signed(person) => Ok(Let::new(person)),
+            Renewed::Ended => {
+                let mut query = form_urlencoded::Serializer::new(String::new());
+                let sign_in =
+                    format!("/login?{}", query.append_pair("next", &request.page()).finish());
+                Err(match request.method {
+                    Method::POST => away(sign_in, HeaderMap::new()),
+                    _ => page_here(request, &WelcomeProps { sign_in }, HeaderMap::new()),
+                })
             }
-            form method="post" action=(AUTHORIZE) {
-                input type="hidden" name="handle" value=(handle);
-                button name="decision" value="allow" { "Allow" }
-                " "
-                button.second name="decision" value="deny" { "Deny" }
+            Renewed::Unavailable => {
+                Err(failure(StatusCode::SERVICE_UNAVAILABLE, self.0.try_again().to_string()))
             }
-        } },
-    )
+        }
+    }
 }
 
-/// The person of a page, or the page that they get first.
-async fn signed(
-    server: &Arc<Server>,
-    headers: &HeaderMap,
-) -> Result<Result<Person, Response>, Failure> {
-    Ok(match server.person(headers).await? {
-        Renewed::Signed(person) => Ok(person),
-        Renewed::Ended => {
-            let content = html! { main {
-                h1 { "repolice" }
-                p { "A linter whose rules are free-form text. AIs take its checks from this queue." }
-                p { a.button href="/login" { "Sign in" } }
-            } };
-            Err(page("repolice", &content))
-        }
-        Renewed::Unavailable => {
-            Err(say(StatusCode::SERVICE_UNAVAILABLE, &server.try_again().to_string()))
-        }
+/// The answer of each path that is not one of the router: a page, an action, or the page of an error.
+pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
+    let handlers = Handlers::<WebApp> {
+        QUEUE: page_handler(queue),
+        JOB: page_handler(job),
+        CONNECT: page_handler(connect),
+        PAUSE: action_handler(pause),
+        SIGN_OUT: action_handler(session::sign_out),
+    };
+    let (app, table) = (WebApp(server.clone()), Arc::new(handlers.table()));
+    any(move |request: extract::Request| async move {
+        let (parts, body) = request.into_parts();
+        let asked = Request::new(&app, &parts);
+        let found = table.fetch(&app, extract::Request::from_parts(parts, body)).await?;
+        let mut answer: Response = match found {
+            Some(answer) => answer.into_response(),
+            None => {
+                let reply = failure(StatusCode::NOT_FOUND, "There is no such page.");
+                aula_inertia::answer(&app, &asked, reply).await?
+            }
+        };
+        let keeps = HeaderValue::from_static("private, no-store");
+        answer.headers_mut().insert(header::CACHE_CONTROL, keeps);
+        Ok::<_, Failure>(answer)
     })
 }
 
-fn inside(title: &str, person: &Person, content: &Html) -> Response {
-    page(
-        &format!("{title} · repolice"),
-        &html! {
-            header {
-                nav { strong { "repolice" } a href="/" { "Queue" } a href="/connect" { "Connect an AI" } }
-                form method="post" action="/sign-out" {
-                    span.quiet { (person.email) } " "
-                    button.second { "Sign out" }
-                }
-            }
-            main { (content) }
-        },
-    )
-}
-
 /// `/`: the queue.
-pub async fn home(
-    State(server): State<Arc<Server>>,
-    Query(look): Query<Look>,
-    headers: HeaderMap,
-) -> Result<Response, Failure> {
-    let person = match signed(&server, &headers).await? {
-        Ok(person) => person,
-        Err(page) => return Ok(page),
-    };
-    let board =
-        job_queue_board::board(&mut *server.database.acquire().await?, "/jobs/", "/pause", &look)
-            .await?;
-    Ok(inside("Queue", &person, &board))
+async fn queue(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    look: Look,
+) -> Result<QueueProps, Reply> {
+    let board = job_queue_board::board(&mut *server.database.acquire().await?, &look).await?;
+    Ok(QueueProps { email: person.email, board, look })
 }
 
-/// `/pause`: stops or starts a queue. It is the only control of a person: ADR 1. The cookie of the sign-in is `SameSite=Lax`, so a
-/// page of another site cannot send this form.
-pub async fn pause(
-    State(server): State<Arc<Server>>,
-    headers: HeaderMap,
-    Form(Pause { queue, stop, back }): Form<Pause>,
-) -> Result<Response, Failure> {
-    if let Err(page) = signed(&server, &headers).await? {
-        return Ok(page);
-    }
+/// `/jobs/<number>`: a job of the queue.
+async fn job(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    JobPath { id }: JobPath,
+    (): (),
+) -> Result<JobProps, Reply> {
+    let job = job_queue_board::job(&mut *server.database.acquire().await?, id).await?;
+    let job = job.ok_or_else(|| failure(StatusCode::NOT_FOUND, "No job has this number."))?;
+    Ok(JobProps { email: person.email, job })
+}
+
+/// `/connect`: how an AI uses the queue.
+async fn connect(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    (): (),
+) -> Result<ConnectProps, Reply> {
+    let mcp = format!("{}{MCP}", server.config.app_url.url);
+    Ok(ConnectProps { email: person.email, mcp })
+}
+
+/// Stops or starts a queue, and shows the page of the person again.
+async fn pause(
+    WebApp(server): WebApp,
+    _: Person,
+    request: Request,
+    PauseQueue { queue, stop }: PauseQueue,
+) -> Result<Reply, Reply> {
     let db = &mut *server.database.acquire().await?;
     if stop {
         job_queue::pause_queue(db, &queue).await?;
     } else {
         job_queue::resume_queue(db, &queue).await?;
     }
-    // Only a query string: the browser stays on this page.
-    found(&format!("/?{}", back.trim_start_matches(['?', '/'])))
+    Ok(redirect(request.page()))
 }
 
-/// `/jobs/<number>`: a job of the queue.
-pub async fn job(
-    State(server): State<Arc<Server>>,
-    Path(id): Path<i64>,
-    headers: HeaderMap,
-) -> Result<Response, Failure> {
-    let person = match signed(&server, &headers).await? {
-        Ok(person) => person,
-        Err(page) => return Ok(page),
-    };
-    let job = job_queue_board::job(&mut *server.database.acquire().await?, id).await?;
-    Ok(match job {
-        Some(job) => inside(&format!("#{id}"), &person, &job),
-        None => say(StatusCode::NOT_FOUND, "No job has this number."),
-    })
-}
+#[cfg(test)]
+mod tests {
+    use std::{env, fs};
 
-/// `/connect`: how an AI uses the queue.
-pub async fn connect(
-    State(server): State<Arc<Server>>,
-    headers: HeaderMap,
-) -> Result<Response, Failure> {
-    let person = match signed(&server, &headers).await? {
-        Ok(person) => person,
-        Err(page) => return Ok(page),
-    };
-    let mcp = format!("{}{MCP}", server.config.app_url.url);
-    let content = html! {
-        h1 { "Connect an AI" }
-            h2 { "Claude Code" }
-            pre { "claude mcp add --scope user --transport http repolice " (mcp) }
-            p { "Then run " code { "/mcp" } " in Claude Code, and sign in." }
-            h2 { "OpenCode" }
-            pre { "opencode mcp add --global --url " (mcp) " repolice\nopencode mcp auth repolice" }
-            p { "The second command opens the sign-in in your browser." }
-            h2 { "Use it" }
-            p { "Say to your AI, in a checkout of the repository:" }
-            ul {
-                li { "“Push the checks of this repository to repolice.”" }
-                li { "“Do the suspect tasks of repolice until the queue is empty, each one in its own new subagent.” A cheap model is enough." }
-                li { "“Do the review tasks of repolice until the queue is empty, each one in its own new subagent.” Use a strong model." }
-            }
-    };
-    Ok(inside("Connect an AI", &person, &content))
+    use aula_inertia::typescript::Declaration;
+    use aula_typescript::File;
+
+    use super::declare_components;
+    use super::routes::{declare_actions, declare_pages};
+
+    /// The browser has the types of this file. `./contract.sh` writes them.
+    #[test]
+    fn the_contract_of_the_browser_is_current() {
+        let header =
+            "Written by ./contract.sh from crates/repolice-server/src/pages.rs. Do not edit.";
+        let mut app = Declaration::new(File::new(header));
+        app.table("components", declare_components);
+        app.table("pages", declare_pages);
+        app.table("actions", declare_actions);
+        let text = app.text("import parse from \"../generated/parser.js\";\n");
+        let path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/repolice-web/src/contract.ts");
+        if env::var_os("WRITE_CONTRACT").is_some() {
+            fs::write(path, &text).unwrap();
+        }
+        assert!(fs::read_to_string(path).unwrap() == text, "run ./contract.sh");
+    }
 }

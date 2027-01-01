@@ -7,18 +7,20 @@ publish = false
 license = "MIT"
 
 [dependencies]
+# The web framework comes from aula, at one commit. `packages/repolice-web/package.json` names the same one.
+aula-inertia = { git = "https://github.com/lucasavila00/aula", rev = "9cbb3d719ac17d2cd95545b2e72576689eb48325" }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 job-queue = { path = "../job-queue" }
 job-queue-board = { path = "../job-queue-board" }
-maud = "0.28"
+html-escape = "0.2"
 openidconnect = { version = "4", default-features = false }
 repolice-core = { path = "../repolice-core" }
-reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
@@ -26,9 +28,11 @@ serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+ts-rs = "12"
 url = { version = "2", features = ["serde"] }
 
 [dev-dependencies]
+aula-typescript = { git = "https://github.com/lucasavila00/aula", rev = "9cbb3d719ac17d2cd95545b2e72576689eb48325" }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [lints]

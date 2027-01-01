@@ -1,12 +1,15 @@
 //! The config of the server: variables of the environment.
 
 use std::env;
+use std::path::PathBuf;
 
 use url::Url;
 
 use crate::answer::Failure;
 
 pub struct Config {
+    /// The folder of the built web app.
+    pub web_app: PathBuf,
     /// The pages and MCP.
     pub app_url: Origin,
     /// The OIDC issuer of the sign-in. Each person who can sign in there can use the queue.
@@ -51,6 +54,7 @@ impl Config {
             return Err("TOKEN_SIGNING_SECRET must have 32 characters or more: make one with `openssl rand -hex 32`".into());
         }
         Ok(Self {
+            web_app: variable("WEB_APP")?.into(),
             app_url: Origin::read(&variable("APP_URL")?)?,
             oidc_issuer_url: variable("OIDC_ISSUER_URL")?,
             oidc_client_id: variable("OIDC_CLIENT_ID")?,

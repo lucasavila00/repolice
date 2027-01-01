@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use aula_inertia::page_here;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -24,7 +25,7 @@ use url::{Url, form_urlencoded};
 use super::client::is_loopback;
 use crate::answer::{Failure, found};
 use crate::issuer::{Issuer, Pending, Refused, SignInUrl};
-use crate::pages::{self, Asks, say};
+use crate::pages::{AuthorizeProps, WebApp};
 use crate::sealed::{self, Use};
 use crate::secrets::random;
 use crate::server::Server;
@@ -115,8 +116,13 @@ pub async fn authorize(
     let (parts, body) = request.into_parts();
     if parts.method != Method::POST {
         return match consent(&server, parts.uri.query()) {
-            Ok((asks, headers)) => Ok((headers, pages::consent(&asks)).into_response()),
-            Err(stopped) => stop(stopped),
+            Ok((props, headers)) => {
+                let app = WebApp(server);
+                let request = aula_inertia::Request::new(&app, &parts);
+                let page = page_here(&request, &props, headers);
+                Ok(aula_inertia::answer(&app, &request, page).await?)
+            }
+            Err(stopped) => stop(&server, stopped),
         };
     }
     let Ok(body) = to_bytes(body, 1 << 20).await else {
@@ -125,11 +131,13 @@ pub async fn authorize(
     let form = str::from_utf8(&body).ok();
     let handle = parameter(form, "handle").unwrap_or_default();
     let allowed = parameter(form, "decision").as_deref() == Some("allow");
-    decide(&server, &parts.headers, &handle, allowed).await.or_else(stop)
+    decide(&server, &parts.headers, &handle, allowed)
+        .await
+        .or_else(|stopped| stop(&server, stopped))
 }
 
 /// Starts the sign-in that a client asks for: the consent page, and the cookie of the browser.
-fn consent(server: &Server, query: Option<&str>) -> Result<(Asks, HeaderMap), Stopped> {
+fn consent(server: &Server, query: Option<&str>) -> Result<(AuthorizeProps, HeaderMap), Stopped> {
     let (name, asked) = asked(server, query)?;
     let (redirect_host, local) = (
         asked.redirect_uri.host_str().unwrap_or_default().to_owned(),
@@ -143,7 +151,7 @@ fn consent(server: &Server, query: Option<&str>) -> Result<(Asks, HeaderMap), St
     headers.append(header::SET_COOKIE, step_cookie(&id_of(&handle), &browser, STEP_SECONDS)?);
     let client = name.filter(|name| !name.is_empty());
     let client = client.unwrap_or_else(|| "an app with no name".to_owned());
-    Ok((Asks { client, redirect_host, local, handle }, headers))
+    Ok((AuthorizeProps { client, redirect_host, local, handle }, headers))
 }
 
 /// The headers of the consent page. No other page can show it in a frame, and get the click.
@@ -252,7 +260,7 @@ pub async fn callback(
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Response, Failure> {
-    signed_in(server, headers, query).await.or_else(stop)
+    signed_in(server, headers, query).await.or_else(|stopped| stop(server, stopped))
 }
 
 async fn signed_in(
@@ -284,7 +292,7 @@ async fn signed_in(
     };
     let started = match server.start(code, pending).await? {
         Ok(started) => started,
-        Err(Refused(reason)) => return Ok(say(StatusCode::FORBIDDEN, &reason)),
+        Err(Refused(reason)) => return Ok(server.web_app.say(StatusCode::FORBIDDEN, &reason)),
     };
     let code = random()?;
     let kept_code = id_of(&code);
@@ -362,14 +370,14 @@ fn step_cookie(key: &str, value: &str, seconds: i64) -> Result<HeaderValue, Fail
     Ok(HeaderValue::try_from(text)?)
 }
 
-fn stop(stopped: Stopped) -> Result<Response, Failure> {
+fn stop(server: &Server, stopped: Stopped) -> Result<Response, Failure> {
     match stopped {
         Stopped::Client(url) => found(&url),
         Stopped::Person(reason) => {
             let again = format!("{reason}: start the sign-in again in the MCP client");
-            Ok(say(StatusCode::BAD_REQUEST, &again))
+            Ok(server.web_app.say(StatusCode::BAD_REQUEST, &again))
         }
-        Stopped::Late => Ok(say(
+        Stopped::Late => Ok(server.web_app.say(
             StatusCode::BAD_REQUEST,
             "The sign-in took more than 10 minutes, or it started in another browser. Start it again.",
         )),

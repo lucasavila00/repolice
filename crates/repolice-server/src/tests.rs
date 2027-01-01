@@ -11,6 +11,7 @@ use crate::config::{Config, Origin};
 use crate::push::{self, Key};
 use crate::sealed::{Use, seal_value};
 use crate::server::{Server, router};
+use crate::web_app::WebApp;
 
 const SHOP: &str = "acme/shop";
 const ANA: &str = "ana@example.com";
@@ -50,12 +51,20 @@ async fn push(
 
 fn config() -> Config {
     Config {
+        web_app: "unused".into(),
         app_url: Origin::read("https://app.test").unwrap(),
         oidc_issuer_url: "https://issuer.test".to_owned(),
         oidc_client_id: "repolice".to_owned(),
         client_secret: "secret".to_owned(),
         token_signing_secret: "a secret of 32 characters or more".to_owned(),
     }
+}
+
+/// A web app with no files: a page is only its JSON.
+fn web_app() -> WebApp {
+    let mut web_app = WebApp::default();
+    "<!--page-->".clone_into(&mut web_app.document);
+    web_app
 }
 
 async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
@@ -196,7 +205,7 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
     let pool = database.clone();
     let config = config();
     push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
-    let app = router(&Server::new(config, database).unwrap());
+    let app = router(&Server::new(config, web_app(), database).unwrap());
     let send = async |request: Request<Body>| app.clone().oneshot(request).await.unwrap();
 
     for token in [None, Some("Bearer mine")] {
@@ -210,16 +219,21 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
         let about = "https://app.test/.well-known/oauth-protected-resource/mcp";
         assert!(challenge.contains(about), "{challenge}");
     }
-    let pause = Request::post("/pause")
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from("queue=acme%2Fshop&stop=true&back="));
+    let pause = Request::post("/actions/queue/pause")
+        .header(header::ORIGIN, "https://app.test")
+        .body(Body::from(r#"{ "queue": "acme/shop", "stop": true }"#));
     send(pause.unwrap()).await;
     assert!(!checks::is_paused(&pool, SHOP).await.unwrap());
     for path in ["/", "/jobs/1", "/connect"] {
         let page = send(Request::get(path).body(Body::empty()).unwrap()).await;
         let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
         let page = str::from_utf8(&page).unwrap();
-        assert!(page.contains("Sign in") && !page.contains("crates/list"), "{page}");
+        assert!(
+            page.contains("\"Welcome\"")
+                && page.contains("/login?next=")
+                && !page.contains("crates/list"),
+            "{page}"
+        );
     }
 }
 
@@ -229,7 +243,7 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
     let config = config();
     let secret = config.token_signing_secret.clone();
     let url = push::url(&config, SHOP.to_owned()).unwrap();
-    let app = router(&Server::new(config, database.clone()).unwrap());
+    let app = router(&Server::new(config, web_app(), database.clone()).unwrap());
     let checks =
         Checks { commit: "c1".to_owned(), checks: vec![check("no-panic", "crates/list", "1")] };
     let send = async |path: &str| {

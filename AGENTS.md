@@ -33,7 +33,12 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
+| The server of repolice does tasks itself, for example with model calls. | A worker is always a separate program that uses `take` and `done` ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | A release of repolice restarts aula-cloud, which is on the same VM. | Only the containers of repolice restart. |
+
+## The pages
+
+They use React, Inertia, Tailwind and Kumo, in the same way as aula. The tools are git dependencies of aula: see [its README](packages/repolice-web/README.md). Do not make a frontend tool here. When aula needs a change, open a pull request there, and then use its commit.
 
 ## How to work
 

@@ -56,12 +56,13 @@ Open http://localhost:8787, and sign in as `dev@example.com` with the password `
 | [`crates/repolice-core`](crates/repolice-core/README.md) | The words that the other crates share |
 | [`crates/repolice-git`](crates/repolice-git/README.md) | The checks of a checkout: git, the workspaces and the files |
 | [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice` |
-| [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the page |
-| [`crates/job-queue-board`](crates/job-queue-board/README.md) | The page of `job-queue`. It knows nothing of repolice too |
+| [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the data of the pages |
+| [`packages/repolice-web`](packages/repolice-web/README.md) | The pages, with React |
+| [`crates/job-queue-board`](crates/job-queue-board/README.md) | The data of the page of `job-queue`. It knows nothing of repolice too |
 | [`crates/job-queue`](crates/job-queue/README.md) | A job queue in Postgres, which knows nothing of repolice |
 | [`crates/repolice-server/prompts`](crates/repolice-server/prompts) | The prompts. They are a part of the server |
 
-Install Rust with [rustup](https://rustup.rs), [pnpm](https://pnpm.io) (a test uses it) and `cargo install cargo-rdme`. CI runs these checks:
+Install Rust with [rustup](https://rustup.rs), [pnpm](https://pnpm.io) (for the pages, and for a test), [Node](https://nodejs.org) 24 or later, and `cargo install cargo-rdme`. CI runs these checks:
 
 ```sh
 cargo fmt --all --check
@@ -69,8 +70,14 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 docker compose up --detach --wait postgres
 DATABASE_URL=postgres://repolice:dev@localhost:55432/repolice cargo test --workspace --locked
 cargo rdme --check    # in the folder of each crate
+
+cd packages/repolice-web
+pnpm install
+pnpm run check
 ```
 
 The README of a crate comes from the crate doc, at the top of `src/main.rs` or `src/lib.rs`. Edit the crate doc, and then run `cargo rdme` in the folder of the crate.
+
+After a change of a page in `crates/repolice-server/src/pages.rs`, run `./contract.sh`: it writes the types for the browser.
 
 A test is a story with the real program in a new git repository: `crates/repolice-cli/tests/stories.rs`.

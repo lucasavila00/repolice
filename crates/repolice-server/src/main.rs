@@ -21,12 +21,13 @@
 //!
 //! | Path | Who calls it |
 //! | --- | --- |
-//! | `/`, `/jobs/<number>`, `/connect` | A person: the board of `job-queue-board`, and how to connect an AI |
-//! | `/pause` | A person: it stops and starts the tasks of a repository |
+//! | `/`, `/jobs/<number>`, `/connect` | A person: the pages of `packages/repolice-web`, with Inertia |
+//! | `/actions/…` | These pages: a person stops and starts the tasks of a repository, and signs out |
+//! | `/app/…` | The browser: the files of the web app |
 //! | `/mcp` | An AI, with a token of this server |
 //! | `/push/<key>` | `repolice push`, with the URL of the tool `push` |
 //! | `/register`, `/authorize`, `/token`, `/.well-known/…` | An MCP client, for its sign-in: this server is its OAuth server |
-//! | `/login`, `/callback`, `/sign-out` | The browser, before and after the sign-in at the issuer |
+//! | `/login`, `/callback` | The browser, before and after the sign-in at the issuer |
 //! | `/health` | A probe |
 //!
 //! The sign-in comes from `aula-cloud-bff` of <https://github.com/lucasavila00/aula>.
@@ -35,6 +36,9 @@
 //!
 //! `docker compose up` at the root of this repository starts it with Postgres and Keycloak. `compose.yaml` has each variable of
 //! the environment.
+//!
+//! The web framework is `aula-inertia`, of the same repository. `src/pages.rs` declares each page and action, with its types. After a
+//! change there, run `./contract.sh` at the root of this repository: it writes the types for the browser.
 //!
 //! The tests need the Postgres of `compose.yaml`, and its URL in `DATABASE_URL`. After a change of a query or a table, run
 //! `./queries.sh` at the root of this repository: it writes `.sqlx`, which a build with no database reads.
@@ -55,6 +59,7 @@ mod session;
 mod sign_in;
 #[cfg(test)]
 mod tests;
+mod web_app;
 
 use std::process::ExitCode;
 
@@ -65,6 +70,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::answer::Failure;
 use crate::config::{Config, variable};
 use crate::server::{Server, router};
+use crate::web_app::WebApp;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -83,7 +89,8 @@ async fn run() -> Result<(), Failure> {
     let database = PgPoolOptions::new().connect_with(database).await?;
     job_queue::migrate(&database).await?;
     sqlx::migrate!().run(&database).await?;
-    let server = Server::new(config, database)?;
+    let web_app = WebApp::read(&config.web_app)?;
+    let server = Server::new(config, web_app, database)?;
     let listener = TcpListener::bind(("0.0.0.0", 8787)).await?;
     println!("repolice is ready at {}", server.config.app_url.url);
     let (mut stop, mut interrupt) =

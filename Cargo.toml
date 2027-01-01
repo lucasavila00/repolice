@@ -9,3 +9,5 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# The answers of `aula-inertia` are large. aula allows it too.
+result_large_err = "allow"
