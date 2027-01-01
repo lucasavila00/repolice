@@ -25,7 +25,7 @@ The packages are the members of a workspace of cargo, of pnpm, or of the two.
    { "workspaces": ["Cargo.toml", "package.json"], "exclude": ["examples/old"] }
    ```
 
-2. Write each rule in its own file, `repolice/rules/<name>.md`. Start with its goal: what you get when no code breaks it. The agents use the goal to decide what real work is. Then say what breaks the rule, which fact shows it, and what does not break the rule. A rule can also say how to work, such as questions that the agent answers about the package before it searches: an agent that must give a summary and an opinion cannot skip reading it. [The rules of aula](https://github.com/lucasavila00/aula/tree/main/repolice/rules) are examples.
+2. Write each rule in its own file, `repolice/rules/<name>.md`: its goal, the questions that an agent answers about the package before it searches, what breaks the rule, and what does not. **[Write a rule](docs/writing-rules.md)** says how, and why agents give weak answers to a naive rule.
 
 3. Connect your AI to the server with MCP. The page of the server has the commands.
 

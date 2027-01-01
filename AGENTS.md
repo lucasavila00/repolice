@@ -21,6 +21,10 @@ The AI that gets your message knows nothing of this conversation, and does not c
 
 After some minutes, look at the session: are there subagents, and does the context of the first AI stay small? If not, correct it with one message.
 
+## The goal of repolice
+
+A repository writes its goals in files next to its code, and many agents work on them. An agent gives a weak answer when it can: it says "good" and did not read. So each answer comes with a proof of work, and a prompt or a rule that only says "make it perfect" is a defect. [Write a rule](docs/writing-rules.md) has the reasons: read it before you change a prompt, a rule or the form of an answer.
+
 ## Wall of shame
 
 Ideas that agents had and the owner rejected. Do not design, build or propose them.
