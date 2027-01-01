@@ -375,7 +375,7 @@ async fn a_hint_never_moves_a_check(database: PgPool) {
     answer(&database, &own, found(vec![])).await.unwrap();
     let late = hint(&database, "four").await.unwrap();
     let suspect = look(&database, TWO).await.unwrap();
-    assert!(suspect.reports.is_empty());
+    assert!(suspect.reports.is_empty() && suspect.task.base.is_none());
     // One model does it, and no other one.
     assert!(look(&database, ONE).await.is_none());
     answer(&database, &suspect, found(vec![place("b.rs")])).await.unwrap();
@@ -744,7 +744,11 @@ async fn each_model_looks_at_what_changed_after_its_own_last_look(database: PgPo
     answer(&database, &third, found(vec![])).await.unwrap();
     // A hint starts at the last look of each kind.
     pushed("c5", "r1").await;
-    assert_eq!(hint(&database, ONE).await.unwrap().task.base.as_deref(), Some("c4"));
+    let own = hint(&database, ONE).await.unwrap();
+    assert_eq!(own.task.base.as_deref(), Some("c4"));
+    answer(&database, &own, found(vec![])).await.unwrap();
+    // The suspect look of the same model is about the same change, and not about nothing.
+    assert_eq!(look(&database, ONE).await.unwrap().task.base.as_deref(), Some("c4"));
     assert_eq!(suspect("c6", "r2").await.task.base, None);
 }
 
@@ -954,6 +958,6 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
 
     let path = url.strip_prefix("https://app.test").unwrap();
     let added = send(path).await;
-    assert_eq!(added, (StatusCode::OK, "acme/shop: 1 of 1 checks need new looks.\n".to_owned()));
+    assert_eq!(added, (StatusCode::OK, "acme/shop: 1 of 1 checks need a new look.\n".to_owned()));
     assert_eq!(next(&database, None).await.unwrap().task.check.package, "crates/list");
 }

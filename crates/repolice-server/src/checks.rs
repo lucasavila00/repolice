@@ -15,8 +15,8 @@
 //!
 //! `models.rs` says which model can do which one.
 //!
-//! A look is about what changed in the package after the last look of the same model with the same text of the rule. With no such
-//! look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
+//! A look is about what changed in the package after the last look of the same model at other code, with the same text of the rule.
+//! With no such look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
 //!
 //! The server reads no code. Who pushes finds what changed, and the answer is checked only for its form.
 
@@ -281,7 +281,7 @@ pub struct Taken {
     pub reports: Vec<Report>,
 }
 
-/// Saves the checks of a commit, which are all those of the repository: the number of those that need new looks. They are new, or a
+/// Saves the checks of a commit, which are all those of the repository: the number of those that need a new look. They are new, or a
 /// hash changed, or the package is quiet and only its changes had a look.
 ///
 /// The checks of a rule or a package that is not there now go away. So do their reviews that wait, and their open reports close: no
@@ -442,7 +442,9 @@ async fn look(
         let same =
             json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
         let before = job_queue::completed(db, repository, &LOOKS, &same).await?;
-        before.last().map(Task::of).transpose()?.map(|last| last.commit)
+        let before = before.iter().map(Task::of).collect::<Result<Vec<_>, _>>()?;
+        // A model that gave a hint at these hashes and then does the `suspect` look reads the same change again, and not an empty one.
+        before.into_iter().rfind(|last| last.check != check).map(|last| last.commit)
     };
     let model = Some(model.to_owned());
     let task = Task { commit, check, reports: vec![], before: vec![], model, base };
