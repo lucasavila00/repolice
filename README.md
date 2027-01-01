@@ -37,7 +37,8 @@ Say this to your AI, in a checkout of the repository:
 | --- | --- |
 | "Push the checks of this repository to repolice" | The AI runs `repolice push`. Each rule and package that changed is a new task |
 | "Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI searches for places that break a rule. A cheap model is enough |
-| "Do the review tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI checks each report. Use a strong model |
+| "Do the review tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI checks each report, and each review is done two times. A cheap model is enough |
+| "Do the decide tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI decides on the reports on which the two reviews do not agree. Use a strong model |
 | "Show me the checked reports of repolice for `<owner>/<name>`" | The AI lists the result |
 
 The AI needs the program `repolice` only for the first one. It needs git and Rust:

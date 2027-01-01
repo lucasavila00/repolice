@@ -40,7 +40,7 @@ export const BOARD: Board = {
   now: ago(0),
   queues: [{ name: "lucasavila00/aula", isPaused: false }],
   queueNames: ["lucasavila00/aula"],
-  jobNames: ["review", "suspect"],
+  jobNames: ["decide", "review", "suspect"],
   counts: [
     { state: "active", count: 3 },
     { state: "waiting", count: 84 },

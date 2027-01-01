@@ -3,10 +3,12 @@
 //! | Job | Its data | What its end does |
 //! | --- | --- | --- |
 //! | `suspect` | `Task` with no reports | Its places become initial reports. The open reports become a `review` job |
-//! | `review` | `Task` with the ids of its reports | Each report is right, wrong or closed |
+//! | `review`, for a cheap model | `Task` with the ids of its reports | The first one adds a second one, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
+//! | `decide`, for a strong model | `Task` with the reports on which the two reviews do not agree | Each report is right, wrong or closed |
 //!
 //! The server reads no code. Who pushes finds what changed, and the answer is checked only for its form.
 
+use std::mem::discriminant;
 use std::time::Duration;
 
 use job_queue::{Job, NewJob};
@@ -28,13 +30,22 @@ const NO_TICKET: &str = "No open task has this ticket: it has an end, or it went
 pub enum Kind {
     Suspect,
     Review,
+    Decide,
 }
 
+const KINDS: [Kind; 3] = [Kind::Suspect, Kind::Review, Kind::Decide];
+
 impl Kind {
+    fn of(name: &str) -> Result<Self, Failure> {
+        let kind = KINDS.into_iter().find(|kind| kind.name() == name);
+        Ok(kind.ok_or_else(|| format!("no kind of task has the name {name}"))?)
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Suspect => "suspect",
             Self::Review => "review",
+            Self::Decide => "decide",
         }
     }
 }
@@ -99,7 +110,7 @@ pub struct Report {
 pub enum Answer {
     /// Of a suspect task.
     Found(Found),
-    /// Of a review task: one for each report, in the order of the reports of the task.
+    /// Of a review or a decide task: one for each report, in the order of the reports of the task.
     Outcomes(Vec<Outcome>),
 }
 
@@ -113,6 +124,9 @@ pub struct Task {
     /// The ids of the reports of a review, in the order of its answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports: Vec<i64>,
+    /// Of a second review and of a decide task: what each review before it says, in the order of the reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<Vec<Outcome>>,
 }
 
 impl Task {
@@ -126,10 +140,15 @@ impl Task {
         Ok(NewJob {
             name: name.to_owned(),
             // With the hashes, the same check never runs two times.
-            key: format!("{name} {package} {rule} {package_hash} {rule_hash}"),
+            key: match (kind, self.before.len()) {
+                (Kind::Review, 1) => {
+                    format!("{name} 2 {package} {rule} {package_hash} {rule_hash}")
+                }
+                _ => format!("{name} {package} {rule} {package_hash} {rule_hash}"),
+            },
             group: group(&self.check),
             // Real work ends before a new search.
-            priority: i32::from(kind == Kind::Review),
+            priority: i32::from(kind != Kind::Suspect),
             data: serde_json::to_value(self)?,
         })
     }
@@ -159,7 +178,8 @@ pub async fn push(
 ) -> Result<u64, Failure> {
     let mut change = database.begin().await?;
     let job = |check: &Check| {
-        Task { commit: commit.clone(), check: check.clone(), reports: vec![] }.job(Kind::Suspect)
+        Task { commit: commit.clone(), check: check.clone(), reports: vec![], before: vec![] }
+            .job(Kind::Suspect)
     };
     let jobs = checks.iter().map(job).collect::<Result<Vec<_>, _>>()?;
     let added = job_queue::add(&mut change, repository, &jobs).await?;
@@ -170,8 +190,9 @@ pub async fn push(
             open.iter().any(|(_, new)| is_same_pair(new, old) && checks.contains(new));
         !checks.contains(old) && (!is_there || is_done_again)
     };
-    remove_old(&mut change, repository, Kind::Suspect, is_old).await?;
-    remove_old(&mut change, repository, Kind::Review, is_old).await?;
+    for kind in KINDS {
+        remove_old(&mut change, repository, kind, is_old).await?;
+    }
     change.commit().await?;
     Ok(added)
 }
@@ -226,7 +247,7 @@ pub async fn take(
     .await?;
     change.commit().await?;
     let ticket = job.lock_token.ok_or("a job that was taken has no token")?;
-    let kind = if task.reports.is_empty() { Kind::Suspect } else { Kind::Review };
+    let kind = Kind::of(&job.name)?;
     Ok(Some(Taken { kind, ticket, task, reports }))
 }
 
@@ -250,9 +271,11 @@ pub async fn done(
     if let Err(why) = check(task.reports.len(), answer) {
         return Ok(Err(why));
     }
-    let suspects = open(&mut change, &job.queue, Kind::Suspect).await?;
-    let is_newer = |(id, check): &(i64, Check)| *id > job.id && is_same_pair(check, &task.check);
-    if suspects.iter().any(is_newer) {
+    let mut all = Vec::new();
+    for kind in KINDS {
+        all.extend(open(&mut change, &job.queue, kind).await?);
+    }
+    if all.iter().any(|(id, check)| *id > job.id && is_same_pair(check, &task.check)) {
         job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
         change.commit().await?;
         return Ok(Ok(OLD));
@@ -262,9 +285,7 @@ pub async fn done(
             suspected(&mut change, &job.queue, task, places).await?;
         }
         Answer::Outcomes(outcomes) => {
-            for (report, outcome) in task.reports.iter().zip(outcomes) {
-                review(&mut change, *report, outcome).await?;
-            }
+            reviewed(&mut change, &job.queue, Kind::of(&job.name)?, task, outcomes).await?;
         }
     }
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
@@ -281,7 +302,9 @@ async fn suspected(
     task: Task,
     places: &[Place],
 ) -> Result<(), Failure> {
-    remove_old(db, repository, Kind::Review, |old| is_same_pair(old, &task.check)).await?;
+    for kind in [Kind::Review, Kind::Decide] {
+        remove_old(db, repository, kind, |old| is_same_pair(old, &task.check)).await?;
+    }
     let Check { rule, package, .. } = &task.check;
     let mut found = Vec::new();
     for Place { file, code, rule: sentence, fact } in places {
@@ -334,6 +357,39 @@ async fn suspected(
     if !reports.is_empty() {
         let review = Task { reports, ..task }.job(Kind::Review)?;
         job_queue::add(db, repository, &[review]).await?;
+    }
+    Ok(())
+}
+
+/// Saves what a review says. The first one adds a second one. The second one saves the verdicts on which the two agree, and adds a
+/// `decide` task for the other reports.
+async fn reviewed(
+    db: &mut PgConnection,
+    repository: &str,
+    kind: Kind,
+    task: Task,
+    outcomes: &[Outcome],
+) -> Result<(), Failure> {
+    if kind == Kind::Review && task.before.is_empty() {
+        let second = Task { before: vec![outcomes.to_vec()], ..task }.job(Kind::Review)?;
+        job_queue::add(db, repository, &[second]).await?;
+        return Ok(());
+    }
+    let first = if kind == Kind::Review { task.before.first() } else { None };
+    let (mut reports, mut one, mut two) = (vec![], vec![], vec![]);
+    for (at, (report, outcome)) in task.reports.iter().zip(outcomes).enumerate() {
+        match first.and_then(|first| first.get(at)) {
+            Some(other) if discriminant(other) != discriminant(outcome) => {
+                reports.push(*report);
+                one.push(other.clone());
+                two.push(outcome.clone());
+            }
+            _ => review(db, *report, outcome).await?,
+        }
+    }
+    if !reports.is_empty() {
+        let decide = Task { reports, before: vec![one, two], ..task }.job(Kind::Decide)?;
+        job_queue::add(db, repository, &[decide]).await?;
     }
     Ok(())
 }
