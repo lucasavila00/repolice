@@ -118,8 +118,8 @@ pub async fn home(
             p { "Say to your AI, in a checkout of the repository:" }
             ul {
                 li { "“Push the checks of this repository to repolice.”" }
-                li { "“Take a suspect task from repolice, and do it.” A cheap model is enough." }
-                li { "“Take a review task from repolice, and do it.” Use a strong model." }
+                li { "“Do the suspect tasks of repolice until the queue is empty, each one in its own new subagent.” A cheap model is enough." }
+                li { "“Do the review tasks of repolice until the queue is empty, each one in its own new subagent.” Use a strong model." }
             }
         }
     };

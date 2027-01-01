@@ -6,7 +6,20 @@ This file is for who works on repolice. [README.md](README.md) says what repolic
 
 repolice is a queue. An AI takes a task, does it in its own way, and gives the answer back. repolice starts no agent, session, machine or worktree, and knows nothing of credits or cost.
 
-This is true also when you test it. Send one message to one AI, such as "do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty", and let it work. Do not write a script that starts a session for each task.
+This is true also when you test it. Send one message to one AI, and let it work. Do not write a script that starts a session for each task.
+
+## How to prompt another AI
+
+The AI that gets your message knows nothing of this conversation, and does not choose a good way to work by itself. Say these things:
+
+1. **The goal and its end**: which tasks, of which repository, and when to stop.
+2. **One new subagent for each task.** The first AI only starts subagents: it takes no task and reads no code. If it does the tasks itself, they all fill one context.
+3. **The largest number at the same time.** It is three when the owner says no number.
+4. **What a subagent answers:** one line. The result is in the queue.
+
+> Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task), does it, calls `done`, and answers you in one line. You take no task and read no code.
+
+After some minutes, look at the session: are there subagents, and does the context of the first AI stay small? If not, correct it with one message.
 
 ## Wall of shame
 
@@ -18,6 +31,7 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | The server reads git in its first version. | `repolice push` finds the checks on a computer. The server does it later, with the same code (#11). |
 | A second way to do a thing that we have, such as a sign-in only for the command. | Use what is there: an AI that has MCP gets a URL for the command. |
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
+| One AI does all the tasks in its own context. | Each task has its own new subagent. |
 | A release of repolice restarts aula-cloud, which is on the same VM. | Only the containers of repolice restart. |
 
 ## How to work
