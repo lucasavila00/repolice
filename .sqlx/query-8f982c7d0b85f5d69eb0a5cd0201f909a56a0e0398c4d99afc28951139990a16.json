@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT commit, rule, package, rule_hash, package_hash, changed_at, looked_by, is_full\n           FROM checks WHERE repository = $1 ORDER BY rule, package",
+  "query": "SELECT commit, rule, package, rule_hash, package_hash, changed_at, suspected_by, hinted_by, is_full\n           FROM checks WHERE repository = $1 ORDER BY rule, package",
   "describe": {
     "columns": [
       {
@@ -71,17 +71,28 @@
       },
       {
         "ordinal": 6,
-        "name": "looked_by",
-        "type_info": "TextArray",
+        "name": "suspected_by",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "checks",
-            "name": "looked_by"
+            "name": "suspected_by"
           }
         }
       },
       {
         "ordinal": 7,
+        "name": "hinted_by",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "hinted_by"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "is_full",
         "type_info": "Bool",
         "origin": {
@@ -104,9 +115,10 @@
       false,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "cb30d8ff4c9a54cf19a28c6ef24379fcb0cf3376036cb61db1c02c414da877fd"
+  "hash": "8f982c7d0b85f5d69eb0a5cd0201f909a56a0e0398c4d99afc28951139990a16"
 }

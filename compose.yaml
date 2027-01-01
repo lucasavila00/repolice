@@ -54,6 +54,11 @@ services:
       OIDC_CLIENT_ID: repolice
       OIDC_CLIENT_SECRET: dev
       TOKEN_SIGNING_SECRET: dev-dev-dev-dev-dev-dev-dev-dev-dev
+      # The models that can do each kind of task, with commas between them. A model that is in no list gets no task.
+      HINT_MODELS: iceman-contributor-free, beam-contributor
+      SUSPECT_MODELS: deepseek-v4.1-flash-1214
+      REVIEW_MODELS: deepseek-v4.1-flash-1214
+      DECIDE_MODELS: glm-5.4
 
 configs:
   keycloak-database: { content: CREATE DATABASE keycloak; }

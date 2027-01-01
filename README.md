@@ -4,13 +4,13 @@ repolice is a linter. Its rules are free-form text, so a model does the matching
 
 The rules are the goals of your repository, in files next to its code. You can put as many agents as you want on them.
 
-It checks the packages that changed, one rule and one package at a time. Two different models look at each check, because one model makes the same mistake again. The first look of a model is about the full package, and its next ones are about what changed. When a package did not change for three hours, the next `repolice push` asks for one more full look of two models. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
+It checks the packages that changed, one rule and one package at a time. You write which models can do which step. One of them looks at each check, and other ones can give hints. The first look of a model is about the full package, and its next ones are about what changed. When a package did not change for three hours, the next `repolice push` asks for one more full look. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
 
 One server has many repositories. Each person who can sign in sees all of them.
 
 It is like an issue tracker with a filter:
 
-1. **Initial reports:** two different cheap models find the places that can break a rule.
+1. **Initial reports:** a cheap model finds the places that can break a rule. Other models can add hints, which are more places to check.
 2. **Checked reports:** a cheap model checks each one two times, and a strong model decides when the two do not agree. Only the right ones stay.
 
 What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing. Only a new investigation closes a report: after you corrected the code, or after you wrote in your repository why the code is right as it is, which is a judgement ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). There is one exception: `repolice push` closes the reports of a package or a rule that is not in the repository now.
@@ -37,10 +37,11 @@ Say this to your AI, in a checkout of the repository:
 
 | What you say | What happens |
 | --- | --- |
-| "Push the checks of this repository to repolice" | The AI runs `repolice push`. Each rule and package that changed needs new looks |
-| "Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI searches for places that break a rule. A cheap model is enough. Say it to two AIs with different models: each check needs both. An AI stops when the rest needs another model |
-| "Do the review tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI checks each report, and each review is done two times. A cheap model is enough |
-| "Do the decide tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI decides on the reports on which the two reviews do not agree. Use a strong model |
+| "Push the checks of this repository to repolice" | The AI runs `repolice push`. Each rule and package that changed needs a new look |
+| "Do the suspect tasks of repolice for `<owner>/<name>` until a subagent answers NO suspect TASK, each one in its own new subagent" | The AI searches for places that break a rule. A cheap model is enough, and it must be in the list of the server |
+| "Do the hint tasks of repolice for `<owner>/<name>` until a subagent answers NO hint TASK, each one in its own new subagent" | The same search, by other models. It finds more places, and the reviews check them |
+| "Do the review tasks of repolice for `<owner>/<name>` until a subagent answers NO review TASK, each one in its own new subagent" | The AI checks each report, and each review is done two times. A cheap model is enough |
+| "Do the decide tasks of repolice for `<owner>/<name>` until a subagent answers NO decide TASK, each one in its own new subagent" | The AI decides on the reports on which the two reviews do not agree. Use a strong model |
 | "Show me the checked reports of repolice for `<owner>/<name>`" | The AI lists the result |
 
 What the AI needs for each one:
@@ -48,7 +49,7 @@ What the AI needs for each one:
 | Step | What it reads | What it runs |
 | --- | --- | --- |
 | Push | A checkout at the newest commit of the main branch | git and `repolice push` |
-| Suspect | A checkout that has the commit of the task | Searches and git |
+| Suspect, hint | A checkout that has the commit of the task | Searches and git |
 | Review, decide | The same | Searches and git. It can also run the code, in a temporary copy |
 | Show the reports | Nothing | Nothing |
 
@@ -79,6 +80,8 @@ docker compose up --build
 ```
 
 Open http://localhost:8787, and sign in as `dev@example.com` with the password `dev`.
+
+The server needs four lists of models: `HINT_MODELS`, `SUSPECT_MODELS`, `REVIEW_MODELS` and `DECIDE_MODELS`. Each one has exact names in lower case, with no provider and with commas between them, such as `iceman-contributor-free, beam-contributor`. Only these models can do this kind of task, and the server refuses a model that is in no list. `compose.yaml` has an example.
 
 ## Work on repolice
 

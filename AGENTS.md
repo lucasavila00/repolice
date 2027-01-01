@@ -16,9 +16,9 @@ The AI that gets your message knows nothing of this conversation, and does not c
 2. **One new subagent for each task.** The first AI only starts subagents: it takes no task and reads no code. If it does the tasks itself, they all fill one context.
 3. **The largest number at the same time.** It is three when the owner says no number.
 4. **What a subagent answers:** the line that `done` or `take` gives for it. It says what is left, and only this says that the queue is empty. The result is in the queue.
-5. **The model.** `take` needs the exact name of the model that does the task. A subagent writes its own model, and not that of the first AI. Two different models look at each check, so an AI of one model can end with checks that are left: another model must do them.
+5. **The model.** `take` needs the exact name of the model that does the task. A subagent writes its own model, and not that of the first AI. The configuration of the server has a list of the models that can do each kind: `hint`, `suspect`, `review` and `decide`. A model that is in no list gets no task. An AI that `take` refuses tries no other name: a person registers the model.
 
-> Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task, with the exact name of the model that the subagent runs on), does it, calls `done`, and answers you with the line that `done` or `take` gives. When that line says that the rest needs another model, stop and tell me. You take no task and read no code.
+> Do the suspect tasks of repolice for `<owner>/<name>` until a subagent answers NO suspect TASK. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task, with the exact name of the model that the subagent runs on), does it, calls `done`, and answers you with the line that `done` or `take` gives. When `take` refuses, stop and tell me what it says. You take no task and read no code.
 
 After some minutes, look at the session: are there subagents, and does the context of the first AI stay small? If not, correct it with one message.
 

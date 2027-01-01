@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repository, count(*) FILTER (WHERE cardinality(looked_by) < $1) AS \"need!\"\n             FROM checks GROUP BY repository ORDER BY repository",
+  "query": "SELECT repository, count(*) FILTER (WHERE suspected_by IS NULL) AS \"need!\"\n             FROM checks GROUP BY repository ORDER BY repository",
   "describe": {
     "columns": [
       {
@@ -22,14 +22,12 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Int4"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
       null
     ]
   },
-  "hash": "a0a6dfd0c76051983001835a1623bc40bf732cd3dd0592ccc8125f92e6cae476"
+  "hash": "d27178310b912943f3ba68e0be3822460217fa0b6b9c6a44c18d8d288b682a4f"
 }

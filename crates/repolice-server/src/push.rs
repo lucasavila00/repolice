@@ -47,5 +47,5 @@ pub async fn push(
     };
     let need = checks::push(&server.database, &repository, &sent).await?;
     let all = sent.checks.len();
-    Ok(text(StatusCode::OK, format!("{repository}: {need} of {all} checks need new looks.")))
+    Ok(text(StatusCode::OK, format!("{repository}: {need} of {all} checks need a new look.")))
 }

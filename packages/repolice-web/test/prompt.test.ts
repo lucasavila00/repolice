@@ -7,7 +7,7 @@ import { WORKS, problem, promptText } from "../src/prompt/prompt.ts";
 test("a prompt has each value, and says how to work", () => {
   const values = { repository: " acme/shop ", folder: "~/shop", most: "4" };
   const text = promptText("suspect", values, " Only crates/. ");
-  expect(text).toContain("the suspect tasks of repolice for acme/shop until the queue is empty");
+  expect(text).toContain("the suspect tasks of repolice for acme/shop until a subagent answers NO suspect TASK");
   expect(text).toContain("its own new subagent, at most 4 at the same time");
   expect(text).toContain("the exact name of the model that the subagent runs on");
   expect(text.endsWith("\n\nOnly crates/.")).toBe(true);

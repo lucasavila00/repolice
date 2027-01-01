@@ -81,7 +81,7 @@ pub struct Repository {
     name: String,
     /// If a person stopped its queue.
     is_paused: bool,
-    /// The checks that still need a look. Each look is a task that an AI gets when it asks.
+    /// The checks that need a suspect look. Each look is a task that an AI gets when it asks.
     #[ts(type = "number")]
     need_look: i64,
     /// The tasks that have no end.
@@ -124,7 +124,7 @@ macro_rules! components {
 components! {
     "Home": HomeProps { email: String, list: Vec<Repository>, sums: Vec<Sum>, }
     "Queue":
-        /// `need_look`: the checks that still need a look. No job waits for them.
+        /// `need_look`: the checks that need a suspect look. No job waits for them.
         QueueProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, board: Board, look: Look, }
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
     "Overview": OverviewProps { email: String, repositories: Vec<String>, sums: Vec<Sum>, of: Of, }
