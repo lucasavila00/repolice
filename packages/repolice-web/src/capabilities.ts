@@ -8,4 +8,6 @@ import type { Mode } from "./mode.ts";
 
 export type AppInertia = InertiaCapability<AppDecl>;
 export type ModeCapability = Capability<"mode", Mode>;
-export type AppCapability = AppInertia | ModeCapability;
+/** The clipboard of the browser. */
+export type ClipboardCapability = Capability<"clipboard", { writeText(text: string): Promise<void> }>;
+export type AppCapability = AppInertia | ModeCapability | ClipboardCapability;

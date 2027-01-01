@@ -12,7 +12,7 @@ It has no tools of its own. They come from [aula](https://github.com/lucasavila0
 | The React Compiler, Tailwind, the colours and the error screen | `aula-ui`                                              |
 | Buttons, tables, tabs and charts                               | [Kumo](https://github.com/cloudflare/kumo), as in aula |
 
-To take a newer aula, write the same commit in `package.json` here and in `crates/repolice-server/Cargo.toml`. Then look at the two `aula-` packages in `pnpm-lock.yaml`: the `resolution` of each must have `path: /packages/<name>`. pnpm 10 forgets it, and an install on a clean computer then fails. Write it by hand: pnpm keeps it.
+To take a newer aula, write the same commit in `package.json` here and in `crates/repolice-server/Cargo.toml`. Then look at the two `aula-` packages in `pnpm-lock.yaml`: the `resolution` of each must have `path: /packages/<name>`. pnpm 10 forgets it at each `pnpm add` and each new commit, and an install on a clean computer then fails. Write it by hand. A test says when it is gone.
 
 When something in aula stops us, open a pull request there, and do not copy its code.
 
@@ -21,12 +21,13 @@ When something in aula stops us, open a pull request there, and do not copy its 
 | File                             | What it has                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `src/board/`                     | The page of a queue and of a job. It knows nothing of repolice, and `crates/job-queue-board` makes its data |
+| `src/reports/`                   | The pages of the reports: the overview, the list and one report                                             |
 | `src/pages.tsx`, `src/shell.tsx` | The pages of repolice, and the bar above them                                                               |
 | `src/contract.ts`                | The types of the data. `./contract.sh` writes it from `crates/repolice-server/src/pages.rs`. Do not edit it |
 | `src/main.tsx`                   | The start in the browser                                                                                    |
 | `vite.config.ts`                 | The build: `dist/` has the files and the two HTML documents of the server                                   |
 
-`pnpm run check` runs all checks, and `pnpm build` makes `dist/`. To see the pages, run `docker compose up --build` at the root of the repository.
+`pnpm storybook` shows each page with example data, and with no server. Look there at each change of a page, in light, dark and on a phone. `pnpm run check` runs all checks, and `pnpm build` makes `dist/`. To see the pages, run `docker compose up --build` at the root of the repository.
 
 ## Rules
 

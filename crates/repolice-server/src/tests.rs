@@ -9,6 +9,7 @@ use tower::ServiceExt as _;
 use crate::checks::{self, Answer, Kind, Outcome, Place, Taken, checked, done, fail, take};
 use crate::config::{Config, Origin};
 use crate::push::{self, Key};
+use crate::reports::{self, Find, Verdict};
 use crate::sealed::{Use, seal_value};
 use crate::server::{Server, router};
 use crate::web_app::WebApp;
@@ -136,6 +137,22 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     assert_eq!((reports.len(), &*reports[0].file, waiting), (1, "a.rs", 0));
     assert!(checked(&database, SHOP, Some("crates/text")).await.unwrap().0.is_empty());
     assert!(checked(&database, "acme/other", None).await.unwrap().0.is_empty());
+
+    // The pages: the open ones, a verdict, a search and a sentence.
+    let seen = async |find: Find| {
+        let list = reports::list(&database, &find).await.unwrap();
+        list.rows.into_iter().map(|row| row.file).collect::<Vec<_>>()
+    };
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(seen(Find::default()).await, ["a.rs"]);
+    let wrong = Find { verdict: Some(Verdict::Wrong), ..Find::default() };
+    assert_eq!(seen(Find { text: some("HAS an item"), ..wrong.clone() }).await, ["b.rs"]);
+    assert!(seen(Find { text: some("50%"), ..wrong.clone() }).await.is_empty());
+    let sums = reports::sums(&database, None, None).await.unwrap();
+    assert_eq!(sums.iter().map(|sum| sum.count).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(sums[0].sentence, "A function never panics");
+    let sentence = some(&sums[0].sentence);
+    assert_eq!(seen(Find { sentence, page: Some(1), ..wrong }).await, ["b.rs"]);
 }
 
 #[sqlx::test]
@@ -229,7 +246,7 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
         .body(Body::from(r#"{ "queue": "acme/shop", "stop": true }"#));
     send(pause.unwrap()).await;
     assert!(!checks::is_paused(&pool, SHOP).await.unwrap());
-    for path in ["/", "/jobs/1", "/connect"] {
+    for path in ["/", "/queue", "/jobs/1", "/reports", "/reports/1", "/connect"] {
         let page = send(Request::get(path).body(Body::empty()).unwrap()).await;
         let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
         let page = str::from_utf8(&page).unwrap();

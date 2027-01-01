@@ -9,7 +9,22 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { Board } from "./board/board.tsx";
 import { Job } from "./board/job.tsx";
 import type { AppCapability, AppInertia } from "./capabilities.ts";
-import type { AuthorizeProps, ConnectProps, ErrorProps, JobProps, Look, QueueProps, WelcomeProps } from "./contract.ts";
+import type {
+  AuthorizeProps,
+  ConnectProps,
+  ErrorProps,
+  JobProps,
+  Look,
+  OverviewProps,
+  QueueProps,
+  ReportProps,
+  ReportsProps,
+  WelcomeProps,
+} from "./contract.ts";
+import { PromptBuilder } from "./prompt/prompt-builder.tsx";
+import { Overview } from "./reports/overview.tsx";
+import { Report } from "./reports/report.tsx";
+import { Reports } from "./reports/reports.tsx";
 import { Shell, Small } from "./shell.tsx";
 
 type Bag<Of extends AppCapability = AppInertia> = { readonly capabilities: Capabilities<Of> };
@@ -23,20 +38,51 @@ function useFresh(only: string): void {
 const query = (look: Look): Look =>
   Object.fromEntries(Object.entries(look).filter(([, value]) => value != null && value !== ""));
 
+const useIsDark = (capabilities: Capabilities<AppCapability>): boolean =>
+  useSyncExternalStore(capabilities.mode.subscribe, capabilities.mode.isDark);
+
+function OverviewPage({ capabilities, email, sums, of }: OverviewProps & Bag<AppCapability>) {
+  useFresh("sums");
+  const isDark = useIsDark(capabilities);
+  return (
+    <Shell capabilities={capabilities} title="Overview" part="Overview" email={email}>
+      <Overview capabilities={capabilities} sums={sums} of={of} isDark={isDark} />
+    </Shell>
+  );
+}
+
+function ReportsPage({ capabilities, email, list, find }: ReportsProps & Bag) {
+  useFresh("list");
+  return (
+    <Shell capabilities={capabilities} title="Reports" part="Reports" email={email}>
+      <Reports capabilities={capabilities} list={list} find={find} />
+    </Shell>
+  );
+}
+
+function ReportPage({ capabilities, email, report }: ReportProps & Bag) {
+  useFresh("report");
+  return (
+    <Shell capabilities={capabilities} title={`Report #${String(report.id)}`} part="Reports" email={email}>
+      <Report capabilities={capabilities} report={report} />
+    </Shell>
+  );
+}
+
 function QueuePage({ capabilities, email, board, look }: QueueProps & Bag<AppCapability>) {
   useFresh("board");
   const pause = useAction(capabilities, "/actions/queue/pause", {});
-  const isDark = useSyncExternalStore(capabilities.mode.subscribe, capabilities.mode.isDark);
+  const isDark = useIsDark(capabilities);
   const stays = { preserveState: true, preserveScroll: true };
   return (
-    <Shell capabilities={capabilities} title="Queue" email={email}>
+    <Shell capabilities={capabilities} title="Queue" part="Queue" email={email}>
       <Board
         board={board}
         look={look}
         isDark={isDark}
-        linkTo={(next) => visitLink(capabilities, { to: "/", search: query(next) })}
+        linkTo={(next) => visitLink(capabilities, { to: "/queue", search: query(next) })}
         linkToJob={(id) => visitLink(capabilities, { to: "/jobs/{id}", params: { id } })}
-        onLook={(next) => navigate(capabilities, { to: "/", search: query(next) }, stays)}
+        onLook={(next) => navigate(capabilities, { to: "/queue", search: query(next) }, stays)}
         onPause={(queue, stop) => void pause.submit({ queue, stop }, stays)}
         isPausing={pause.pending}
       />
@@ -47,7 +93,7 @@ function QueuePage({ capabilities, email, board, look }: QueueProps & Bag<AppCap
 function JobPage({ capabilities, email, job }: JobProps & Bag) {
   useFresh("job");
   return (
-    <Shell capabilities={capabilities} title={`#${String(job.row.id)}`} email={email}>
+    <Shell capabilities={capabilities} title={`#${String(job.row.id)}`} part="Queue" email={email}>
       <Job job={job} />
     </Shell>
   );
@@ -55,7 +101,7 @@ function JobPage({ capabilities, email, job }: JobProps & Bag) {
 
 function Step({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
-    <section className="flex max-w-3xl flex-col gap-3">
+    <section className="flex max-w-5xl min-w-0 flex-col gap-3">
       <Text variant="heading" as="h2">
         {title}
       </Text>
@@ -64,26 +110,24 @@ function Step({ title, children }: { readonly title: string; readonly children: 
   );
 }
 
-function ConnectPage({ capabilities, email, mcp }: ConnectProps & Bag) {
+function ConnectPage({ capabilities, email, mcp, repositories }: ConnectProps & Bag<AppCapability>) {
   return (
-    <Shell capabilities={capabilities} title="Connect an AI" email={email}>
+    <Shell capabilities={capabilities} title="Connect an AI" part="Connect" email={email}>
       <PageHeader title="Connect an AI" />
-      <Step title="Claude Code">
-        <ClipboardText text={`claude mcp add --scope user --transport http repolice ${mcp}`} />
-        <span>Then run /mcp in Claude Code, and sign in.</span>
-      </Step>
-      <Step title="OpenCode">
-        <ClipboardText text={`opencode mcp add --global --url ${mcp} repolice`} />
-        <ClipboardText text="opencode mcp auth repolice" />
-        <span>The second command opens the sign-in in your browser.</span>
-      </Step>
-      <Step title="Use it">
-        <span>Say to your AI, in a checkout of the repository:</span>
-        <ClipboardText text="Push the checks of this repository to repolice." />
-        <ClipboardText text="Do the suspect tasks of repolice until the queue is empty, each one in its own new subagent." />
-        <span className="text-kumo-subtle">A cheap model is enough for the suspect tasks.</span>
-        <ClipboardText text="Do the review tasks of repolice until the queue is empty, each one in its own new subagent." />
-        <span className="text-kumo-subtle">Use a strong model for the review tasks.</span>
+      <div className="grid max-w-5xl grid-cols-[repeat(auto-fit,minmax(min(20rem,100%),1fr))] gap-x-4 gap-y-6">
+        <Step title="Claude Code, one time">
+          <ClipboardText text={`claude mcp add --scope user --transport http repolice ${mcp}`} />
+          <span className="text-kumo-subtle">Then run /mcp in Claude Code, and sign in.</span>
+        </Step>
+        <Step title="OpenCode, one time">
+          <ClipboardText text={`opencode mcp add --global --url ${mcp} repolice`} />
+          <ClipboardText text="opencode mcp auth repolice" />
+          <span className="text-kumo-subtle">The second command opens the sign-in in your browser.</span>
+        </Step>
+      </div>
+      <Step title="Give it work">
+        <span>Choose the work, fill in the orange places, and give the text to your AI.</span>
+        <PromptBuilder capabilities={capabilities} repositories={repositories} />
       </Step>
     </Shell>
   );
@@ -140,6 +184,9 @@ function AuthorizePage({ client, redirectHost, local, handle }: AuthorizeProps) 
 }
 
 export const pages = {
+  Overview: OverviewPage,
+  Reports: ReportsPage,
+  Report: ReportPage,
   Queue: QueuePage,
   Job: JobPage,
   Connect: ConnectPage,

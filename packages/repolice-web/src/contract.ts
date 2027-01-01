@@ -51,7 +51,7 @@ pageSize: number,
  */
 jobs: ReadonlyArray<Row>, };
 
-export type ConnectProps = { email: string, mcp: string, };
+export type ConnectProps = { email: string, mcp: string, repositories: ReadonlyArray<string>, };
 
 /**
  * The jobs in a state.
@@ -84,6 +84,36 @@ completed: number,
 failed: number, };
 
 export type ErrorProps = { status: number, message: string, };
+
+/**
+ * The query string of the list. An absent or empty one is no filter.
+ */
+export type Find = { repository?: string | null | undefined, package?: string | null | undefined, rule?: string | null | undefined, 
+/**
+ * The first sentence of `Sum`.
+ */
+sentence?: string | null | undefined, 
+/**
+ * With none: the open reports, which are right or have no review.
+ */
+verdict?: Verdict | null | undefined, text?: string | null | undefined, 
+/**
+ * The part of the list: the first one is 1.
+ */
+page?: number | null | undefined, };
+
+/**
+ * A report with all that repolice knows.
+ */
+export type Finding = { 
+/**
+ * The sentence of the rule.
+ */
+sentence: string, 
+/**
+ * What the last review says.
+ */
+why: string | null | undefined, foundAt: string, reviewedAt: string | null | undefined, id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, };
 
 /**
  * One job. It never has the token of the lock: who has the token can end the job.
@@ -126,9 +156,17 @@ result: unknown,
  */
 now: string, };
 
+/**
+ * The number of a job or of a report.
+ */
 export type JobPath = { id: number, };
 
 export type JobProps = { email: string, job: Job, };
+
+/**
+ * One part of the list, and the sums of all the reports that have the text of the search.
+ */
+export type List = { sums: ReadonlyArray<Sum>, rows: ReadonlyArray<ReportRow>, page: number, pageSize: number, };
 
 /**
  * What the person looks at: the query string of the list. An absent or empty one is no filter.
@@ -156,6 +194,13 @@ find?: string | null | undefined,
 page?: number | null | undefined, };
 
 /**
+ * The query string of the overview.
+ */
+export type Of = { repository?: string | null | undefined, };
+
+export type OverviewProps = { email: string, sums: ReadonlyArray<Sum>, of: Of, };
+
+/**
  * Stops or starts a queue. It is the only control of a person: ADR 1.
  */
 export type PauseQueue = { queue: string, stop: boolean, };
@@ -174,6 +219,15 @@ name: string,
 isPaused: boolean, };
 
 export type QueueProps = { email: string, board: Board, look: Look, };
+
+export type ReportProps = { email: string, report: Finding, };
+
+/**
+ * A report in the list.
+ */
+export type ReportRow = { id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, };
+
+export type ReportsProps = { email: string, list: List, find: Find, };
 
 /**
  * A job in the list.
@@ -252,17 +306,36 @@ oldestWaitingSeconds: number | null | undefined, };
  */
 export type State = "active" | "waiting" | "paused" | "completed" | "failed";
 
+/**
+ * How many reports of one package, one sentence of a rule and one verdict there are.
+ */
+export type Sum = { repository: string, package: string, rule: string, 
+/**
+ * The first sentence of the place in the rule: the models quote more or less of the text after it.
+ */
+sentence: string, verdict: Verdict, count: number, };
+
+/**
+ * What the last review says of a report.
+ */
+export type Verdict = "initial" | "right" | "wrong" | "closed";
+
 export type WelcomeProps = { signIn: string, };
 
 const parsers = parse.buildParsers<{
   AuthorizeProps: AuthorizeProps;
   ConnectProps: ConnectProps;
   ErrorProps: ErrorProps;
+  Find: Find;
   JobPath: JobPath;
   JobProps: JobProps;
   Look: Look;
+  Of: Of;
+  OverviewProps: OverviewProps;
   PauseQueue: PauseQueue;
   QueueProps: QueueProps;
+  ReportProps: ReportProps;
+  ReportsProps: ReportsProps;
   SignOut: SignOut;
   WelcomeProps: WelcomeProps;
 }>();
@@ -272,14 +345,20 @@ export const declaration = {
   components: {
     "Queue": parsers.QueueProps,
     "Job": parsers.JobProps,
+    "Overview": parsers.OverviewProps,
+    "Reports": parsers.ReportsProps,
+    "Report": parsers.ReportProps,
     "Connect": parsers.ConnectProps,
     "Welcome": parsers.WelcomeProps,
     "Error": parsers.ErrorProps,
     "Authorize": parsers.AuthorizeProps,
   },
   pages: {
-    "/": { component: "Queue", search: parsers.Look },
+    "/queue": { component: "Queue", search: parsers.Look },
     "/jobs/{id}": { component: "Job", params: parsers.JobPath },
+    "/": { component: "Overview", search: parsers.Of },
+    "/reports": { component: "Reports", search: parsers.Find },
+    "/reports/{id}": { component: "Report", params: parsers.JobPath },
     "/connect": { component: "Connect" },
   },
   actions: {
