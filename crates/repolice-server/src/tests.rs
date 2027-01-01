@@ -93,7 +93,24 @@ async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
 }
 
 async fn answer(database: &PgPool, task: &Taken, answer: Answer) -> Result<&'static str, String> {
-    done(database, &task.ticket, &answer).await.unwrap()
+    done(database, &task.ticket, &answer).await.unwrap().map(|ended| ended.said)
+}
+
+#[sqlx::test]
+async fn the_end_of_a_task_says_what_is_left(database: PgPool) {
+    tables(&database).await;
+    let checks = [check("no-panic", "crates/list", "1"), check("no-panic", "crates/map", "1")];
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let first = next(&database, Some(Kind::Suspect)).await.unwrap();
+    let ended = done(&database, &first.ticket, &found(vec![])).await.unwrap().unwrap();
+    assert!(ended.line.starts_with("DONE task "), "{}", ended.line);
+    assert!(
+        ended.line.ends_with(
+            ": suspect no-panic crates/list, 0 places. Queue: suspect 1 wait, 0 run; review 0 wait, 0 run; decide 0 wait, 0 run."
+        ),
+        "{}",
+        ended.line
+    );
 }
 
 #[sqlx::test]

@@ -39,7 +39,7 @@ function tasks(kind: "suspect" | "review" | "decide"): readonly Part[] {
     " at the same time.\n\n",
     `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}), reads the code in `,
     at("folder"),
-    ", changes no file, calls done, and answers you in one line.\n\n",
+    ", changes no file, calls done, and answers you with the line that done or take gives for it. That line says how many tasks still wait: only this tells you that the queue is empty.\n\n",
     `You take no task and read no code. Do no tasks of another kind. Commit nothing and open no pull request: the result is in the queue.`,
   ];
 }
