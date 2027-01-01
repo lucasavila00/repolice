@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token\n             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL\n               AND (locked_until IS NULL OR locked_until <= now()) ORDER BY id",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token\n             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -85,5 +85,5 @@
       true
     ]
   },
-  "hash": "fd3b09fab676dd93fbfbfd391d6732ad497192d52cbbc9c67976f6eefdfa8ed4"
+  "hash": "32bd69af55cc843c1e0668dbdeec38428d3e49ce86d0081baa4aa41021bb8b91"
 }

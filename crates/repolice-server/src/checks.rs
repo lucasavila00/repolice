@@ -19,6 +19,8 @@ use crate::answer::Failure;
 
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
+const SAVED: &str = "Saved.";
+const OLD: &str = "Your task has its end, but the rule or the package changed while you did it. A newer task does the check again, so your answer changed no report.";
 const NO_TICKET: &str = "No open task has this ticket: it has an end, or another AI took it after two hours. Call take for the next one.";
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
@@ -146,24 +148,30 @@ pub struct Taken {
     pub reports: Vec<Report>,
 }
 
-/// Adds a suspect task for each check that the queue never had: the number of new ones. It takes the place of a task that waits
-/// for the same rule and package with older hashes.
+/// Adds a suspect task for each check that the queue never had: the number of new ones. `checks` are all those of the commit.
+///
+/// The tasks that wait and are old go away: those of a rule or a package that is not there now, and those for which a new task
+/// does the work again.
 pub async fn push(
     database: &PgPool,
     repository: &str,
     Checks { commit, checks }: &Checks,
 ) -> Result<u64, Failure> {
     let mut change = database.begin().await?;
-    let is_new = |check: &Check| !checks.contains(check);
-    remove_old(&mut change, repository, Kind::Suspect, |old| {
-        is_new(old) && checks.iter().any(|check| is_same_pair(check, old))
-    })
-    .await?;
     let job = |check: &Check| {
         Task { commit: commit.clone(), check: check.clone(), reports: vec![] }.job(Kind::Suspect)
     };
     let jobs = checks.iter().map(job).collect::<Result<Vec<_>, _>>()?;
     let added = job_queue::add(&mut change, repository, &jobs).await?;
+    let open = open(&mut change, repository, Kind::Suspect).await?;
+    let is_old = |old: &Check| {
+        let is_there = checks.iter().any(|check| is_same_pair(check, old));
+        let is_done_again =
+            open.iter().any(|(_, new)| is_same_pair(new, old) && checks.contains(new));
+        !checks.contains(old) && (!is_there || is_done_again)
+    };
+    remove_old(&mut change, repository, Kind::Suspect, is_old).await?;
+    remove_old(&mut change, repository, Kind::Review, is_old).await?;
     change.commit().await?;
     Ok(added)
 }
@@ -172,19 +180,25 @@ fn is_same_pair(a: &Check, b: &Check) -> bool {
     a.rule == b.rule && a.package == b.package
 }
 
-/// Removes the tasks that wait and that `is_old` names.
+/// The number and the check of each task that has no end.
+async fn open(
+    db: &mut PgConnection,
+    repository: &str,
+    kind: Kind,
+) -> Result<Vec<(i64, Check)>, Failure> {
+    let jobs = job_queue::open(db, repository, kind.name()).await?;
+    jobs.iter().map(|job| Ok((job.id, Task::of(job)?.check))).collect()
+}
+
+/// Removes the tasks that no AI has and that `is_old` names.
 async fn remove_old(
     db: &mut PgConnection,
     repository: &str,
     kind: Kind,
     is_old: impl Fn(&Check) -> bool,
 ) -> Result<(), Failure> {
-    let mut old = Vec::new();
-    for job in job_queue::waiting(db, repository, kind.name()).await? {
-        if is_old(&Task::of(&job)?.check) {
-            old.push(job.id);
-        }
-    }
+    let tasks = open(db, repository, kind).await?;
+    let old: Vec<_> = tasks.iter().filter(|(_, check)| is_old(check)).map(|(id, _)| *id).collect();
     job_queue::remove(db, &old).await?;
     Ok(())
 }
@@ -221,12 +235,13 @@ pub async fn is_paused(database: &PgPool, repository: &str) -> Result<bool, Fail
     Ok(job_queue::is_paused(&mut *database.acquire().await?, repository).await?)
 }
 
-/// Saves the answer of a task, or says why it is refused.
+/// Saves the answer of a task and says so, or says why it is refused. The answer of an old task changes no report: a newer task of
+/// its rule and package is open.
 pub async fn done(
     database: &PgPool,
     ticket: &str,
     answer: &Answer,
-) -> Result<Result<(), String>, Failure> {
+) -> Result<Result<&'static str, String>, Failure> {
     let mut change = database.begin().await?;
     let Some(job) = job_queue::locked(&mut change, ticket).await? else {
         return Ok(Err(NO_TICKET.to_owned()));
@@ -234,6 +249,13 @@ pub async fn done(
     let task = Task::of(&job)?;
     if let Err(why) = check(task.reports.len(), answer) {
         return Ok(Err(why));
+    }
+    let suspects = open(&mut change, &job.queue, Kind::Suspect).await?;
+    let is_newer = |(id, check): &(i64, Check)| *id > job.id && is_same_pair(check, &task.check);
+    if suspects.iter().any(is_newer) {
+        job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
+        change.commit().await?;
+        return Ok(Ok(OLD));
     }
     match answer {
         Answer::Found(Found { places, .. }) => {
@@ -247,7 +269,7 @@ pub async fn done(
     }
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
     change.commit().await?;
-    Ok(Ok(()))
+    Ok(Ok(SAVED))
 }
 
 /// Saves the places of a check as reports, and adds their review. It takes the place of an older review of the rule and the package.

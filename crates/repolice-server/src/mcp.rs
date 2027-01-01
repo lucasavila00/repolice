@@ -216,7 +216,7 @@ impl Tools {
         match read(input) {
             Ok(DoneInput { ticket, answer }) => {
                 let saved = checks::done(&self.database, &ticket, &answer).await?;
-                Ok(saved.map(|()| "Saved.".to_owned()))
+                Ok(saved.map(str::to_owned))
             }
             Err(why) => Ok(Err(why)),
         }
