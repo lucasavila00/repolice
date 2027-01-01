@@ -6,10 +6,12 @@ The rules are the goals of your repository, in files next to its code. You can p
 
 It checks the packages that changed, one rule and one package at a time. Each check is a task in a queue. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
 
+One server has many repositories. Each person who can sign in sees all of them.
+
 It is like an issue tracker with a filter:
 
 1. **Initial reports:** a cheap model finds the places that can break a rule.
-2. **Checked reports:** a strong model checks each one, and only the right ones stay.
+2. **Checked reports:** a cheap model checks each one two times, and a strong model decides when the two do not agree. Only the right ones stay.
 
 What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing. Only a new investigation closes a report: after you corrected the code, or after you wrote in your repository why the code is right as it is, which is a judgement ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)).
 

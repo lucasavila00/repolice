@@ -52,8 +52,5 @@ async fn a_person_looks_at_the_parts_of_a_queue_and_at_a_job(pool: PgPool) {
     let all = board(db, &Look::default()).await.unwrap();
     assert!(all.speed.per_second.is_some() && all.queues[0].is_paused);
     assert_eq!((count(&all, State::Paused), count(&all, State::Waiting)), (119, 0));
-    assert_eq!(
-        (all.queue_names, all.job_names),
-        (vec!["post".to_owned()], vec!["mail".to_owned()])
-    );
+    assert_eq!(all.job_names, ["mail"]);
 }

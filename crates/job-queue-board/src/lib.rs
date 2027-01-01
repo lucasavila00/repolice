@@ -108,8 +108,6 @@ data! {
         pub now: DateTime<Utc>,
         /// The queues of the filter.
         pub queues: Vec<Queue>,
-        /// The names of all the queues, for the filter.
-        pub queue_names: Vec<String>,
         /// The names of the jobs of the queue, for the filter.
         pub job_names: Vec<String>,
         /// The number of jobs in each state.
@@ -260,8 +258,6 @@ pub async fn board(db: &mut PgConnection, look: &Look) -> sqlx::Result<Board> {
     let ended = view::ended(db, &filter).await?;
     let queues = view::queues(db, &filter).await?;
     let kinds = view::kinds(db).await?;
-    let mut queue_names: Vec<_> = kinds.iter().map(|kind| kind.queue.clone()).collect();
-    queue_names.dedup();
     let in_queue = |kind: &view::Kind| filter.queue.as_ref().is_none_or(|one| *one == kind.queue);
     let mut job_names: Vec<_> = kinds.into_iter().filter(in_queue).map(|kind| kind.name).collect();
     job_names.sort_unstable();
@@ -272,7 +268,6 @@ pub async fn board(db: &mut PgConnection, look: &Look) -> sqlx::Result<Board> {
             .into_iter()
             .map(|view::Queue { name, is_paused }| Queue { name, is_paused })
             .collect(),
-        queue_names,
         job_names,
         counts: counts.into(),
         speed: Speed {

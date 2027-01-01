@@ -54,10 +54,6 @@ function Filters({ board, look, onLook }: Pick<BoardProps, "board" | "look" | "o
         onLook({ ...look, find: typeof find === "string" ? find : null, page: null });
       }}
     >
-      {choice("Queue", "All queues", board.queueNames, look.queue ?? ALL, (queue) =>
-        // Another queue can have other names.
-        onLook({ ...look, queue, name: null, page: null }),
-      )}
       {choice("Name", "All names", board.jobNames, look.name ?? ALL, (name) => onLook({ ...look, name, page: null }))}
       <div className="min-w-60 flex-1">
         <Input
@@ -194,7 +190,6 @@ function Jobs({ board, linkToJob }: Pick<BoardProps, "board" | "linkToJob">) {
                 <LinkButton variant="ghost" size="sm" className="-ml-2 font-semibold" {...linkToJob(job.id)}>
                   #{job.id} {job.name}
                 </LinkButton>
-                <div className="text-[13px] text-kumo-subtle">{job.queue}</div>
               </Table.Cell>
               <Table.Cell>
                 <StateBadge state={job.state} />

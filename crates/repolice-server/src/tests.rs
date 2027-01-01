@@ -335,7 +335,7 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
         .body(Body::from(r#"{ "queue": "acme/shop", "stop": true }"#));
     send(pause.unwrap()).await;
     assert!(!checks::is_paused(&pool, SHOP).await.unwrap());
-    for path in ["/", "/queue", "/jobs/1", "/reports", "/reports/1", "/connect"] {
+    for path in ["/", "/overview", "/queue", "/jobs/1", "/reports", "/reports/1", "/connect"] {
         let page = send(Request::get(path).body(Body::empty()).unwrap()).await;
         let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
         let page = str::from_utf8(&page).unwrap();

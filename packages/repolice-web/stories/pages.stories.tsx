@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { userEvent, within } from "storybook/test";
 
 import { pages } from "../src/pages.tsx";
-import { BOARD, REPORTS, list, sums, unreviewed } from "./data.ts";
+import { BOARD, REPORTS, REPOSITORIES, SHOP, list, sums, unreviewed } from "./data.ts";
 import { PageStory } from "./page-story.tsx";
 
 const meta = { title: "Pages" } satisfies Meta;
@@ -12,58 +12,80 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const email = "ana@example.com";
+const aula = "lucasavila00/aula";
+const shared = { email, repositories: REPOSITORIES };
+const of = { repository: aula };
 const MCP = "https://repolice.example.com/mcp";
 const open = ["right", "initial"] as const;
 
+const HOME = [
+  { name: "acme/shop", isPaused: true, openTasks: 12 },
+  { name: aula, isPaused: false, openTasks: 87 },
+  { name: "acme/website", isPaused: false, openTasks: 31 },
+];
+export const Home: Story = {
+  render: () => <PageStory page={pages.Home} props={{ email, list: HOME, sums: sums([...SHOP, ...REPORTS]) }} />,
+};
+export const HomeEmpty: Story = {
+  render: () => <PageStory page={pages.Home} props={{ email, list: [], sums: [] }} />,
+};
 export const Overview: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ email, sums: sums(REPORTS), of: {} }} />,
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, sums: sums(REPORTS), of }} />,
 };
 /** The suspect tasks run, and no review did anything. */
 export const OverviewWithNoReview: Story = {
   render: () => (
-    <PageStory page={pages.Overview} props={{ email, sums: sums(unreviewed(REPORTS.slice(0, 9))), of: {} }} />
+    <PageStory page={pages.Overview} props={{ ...shared, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }} />
   ),
 };
+/** An install with one repository has no choice in the bar. */
+export const OverviewOfTheOnlyOne: Story = {
+  render: () => <PageStory page={pages.Overview} props={{ email, repositories: [aula], sums: sums(REPORTS), of }} />,
+};
 export const OverviewEmpty: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ email, sums: [], of: {} }} />,
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, sums: [], of }} />,
 };
 export const Reports: Story = {
-  render: () => <PageStory page={pages.Reports} props={{ email, list: list(REPORTS, open), find: {} }} />,
+  render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list(REPORTS, open), find: of }} />,
 };
 /** From a cell of the heatmap. */
 export const ReportsOfOneSentence: Story = {
   render: () => {
     const [sum] = sums(REPORTS);
-    const find = { package: sum?.package, rule: sum?.rule, sentence: sum?.sentence };
+    const find = { repository: aula, package: sum?.package, rule: sum?.rule, sentence: sum?.sentence };
     const rows = REPORTS.filter((report) => report.package === find.package && report.rule === find.rule);
     return (
       <PageStory
         page={pages.Reports}
-        props={{ email, list: { ...list(REPORTS, open), rows: rows.slice(0, 1) }, find }}
+        props={{ ...shared, list: { ...list(REPORTS, open), rows: rows.slice(0, 1) }, find }}
       />
     );
   },
 };
 export const ReportsEmpty: Story = {
-  render: () => <PageStory page={pages.Reports} props={{ email, list: list([], open), find: {} }} />,
+  render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list([], open), find: of }} />,
 };
 const report = (verdict: string): Story => ({
   render: () => {
     const found = REPORTS.find((one) => one.verdict === verdict);
-    return found == null ? <p>No such report.</p> : <PageStory page={pages.Report} props={{ email, report: found }} />;
+    return found == null ? (
+      <p>No such report.</p>
+    ) : (
+      <PageStory page={pages.Report} props={{ ...shared, report: found }} />
+    );
   },
 });
 export const ReportChecked: Story = report("right");
 export const ReportNotReviewed: Story = report("initial");
 export const ReportWrong: Story = report("wrong");
 export const Queue: Story = {
-  render: () => <PageStory page={pages.Queue} props={{ email, board: BOARD, look: {} }} />,
+  render: () => <PageStory page={pages.Queue} props={{ ...shared, board: BOARD, look: { queue: aula } }} />,
 };
 export const Connect: Story = {
-  render: () => <PageStory page={pages.Connect} props={{ email, mcp: MCP, repositories: ["lucasavila00/aula"] }} />,
+  render: () => <PageStory page={pages.Connect} props={{ ...shared, mcp: MCP, of }} />,
 };
 export const ConnectFilled: Story = {
-  render: () => <PageStory page={pages.Connect} props={{ email, mcp: MCP, repositories: ["lucasavila00/aula"] }} />,
+  render: () => <PageStory page={pages.Connect} props={{ ...shared, mcp: MCP, of }} />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     await userEvent.type(page.getByLabelText("Folder"), "~/aula");
@@ -72,7 +94,7 @@ export const ConnectFilled: Story = {
   },
 };
 export const ConnectWrong: Story = {
-  render: () => <PageStory page={pages.Connect} props={{ email, mcp: MCP, repositories: [] }} />,
+  render: () => <PageStory page={pages.Connect} props={{ email, repositories: [], mcp: MCP, of: {} }} />,
   play: async ({ canvasElement }) => {
     await userEvent.type(within(canvasElement).getByLabelText("Repository"), "https://github.com/acme/shop");
   },

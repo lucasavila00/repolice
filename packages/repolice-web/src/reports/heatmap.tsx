@@ -56,12 +56,7 @@ export function Heatmap({
           <tr>
             <td className="sticky left-0 bg-kumo-base" />
             {packages.map((of) => (
-              <th
-                key={packageKey(of)}
-                scope="col"
-                title={`${of.package}, ${of.repository}`}
-                className="h-36 p-0 align-bottom"
-              >
+              <th key={packageKey(of)} scope="col" title={of.package} className="h-36 p-0 align-bottom">
                 <span className="mx-auto block max-h-34 rotate-180 truncate text-left font-normal text-kumo-subtle [writing-mode:vertical-rl]">
                   {of.package.split("/").at(-1)}
                 </span>

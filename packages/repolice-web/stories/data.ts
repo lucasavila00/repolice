@@ -11,6 +11,16 @@ export const REPORTS: readonly Finding[] = found.map((report) => ({
   verdict: VERDICTS.find((verdict) => verdict === report.verdict) ?? "initial",
 }));
 
+/** Another repository. It has rules with the same names, and they are not the same rules. */
+export const SHOP: readonly Finding[] = REPORTS.slice(0, 14).map((report, index) => ({
+  ...report,
+  id: 900 + index,
+  repository: "acme/shop",
+  package: `packages/${["cart", "prices", "orders"][index % 3] ?? ""}`,
+}));
+
+export const REPOSITORIES: readonly string[] = ["acme/shop", "lucasavila00/aula"];
+
 export const unreviewed = (reports: readonly Finding[]): readonly Finding[] =>
   reports.map((report) => ({ ...report, verdict: "initial", why: null, reviewedAt: null }));
 
@@ -39,7 +49,6 @@ export function list(reports: readonly Finding[], shown: readonly Verdict[]): Li
 export const BOARD: Board = {
   now: ago(0),
   queues: [{ name: "lucasavila00/aula", isPaused: false }],
-  queueNames: ["lucasavila00/aula"],
   jobNames: ["decide", "review", "suspect"],
   counts: [
     { state: "active", count: 3 },

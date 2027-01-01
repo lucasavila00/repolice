@@ -57,7 +57,7 @@ export function groups(sums: readonly Sum[], key: (sum: Sum) => string): readonl
   return [...Map.groupBy(sums, key).values()];
 }
 
-export const packageKey = (of: { readonly repository: string; readonly package: string }): string =>
-  `${of.repository} ${of.package}`;
+export const packageKey = (sum: Sum): string => sum.package;
 
+/** Only for the sums of one repository: another one can have another rule with this name. */
 export const sentenceKey = (sum: Sum): string => `${sum.rule} ${sum.sentence}`;

@@ -19,10 +19,6 @@ now: string,
  */
 queues: ReadonlyArray<Queue>, 
 /**
- * The names of all the queues, for the filter.
- */
-queueNames: ReadonlyArray<string>, 
-/**
  * The names of the jobs of the queue, for the filter.
  */
 jobNames: ReadonlyArray<string>, 
@@ -51,7 +47,7 @@ pageSize: number,
  */
 jobs: ReadonlyArray<Row>, };
 
-export type ConnectProps = { email: string, mcp: string, repositories: ReadonlyArray<string>, };
+export type ConnectProps = { email: string, repositories: ReadonlyArray<string>, mcp: string, of: Of, };
 
 /**
  * The jobs in a state.
@@ -115,6 +111,8 @@ sentence: string,
  */
 why: string | null | undefined, foundAt: string, reviewedAt: string | null | undefined, id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, };
 
+export type HomeProps = { email: string, list: ReadonlyArray<Repository>, sums: ReadonlyArray<Sum>, };
+
 /**
  * One job. It never has the token of the lock: who has the token can end the job.
  */
@@ -161,7 +159,7 @@ now: string, };
  */
 export type JobPath = { id: number, };
 
-export type JobProps = { email: string, job: Job, };
+export type JobProps = { email: string, repositories: ReadonlyArray<string>, job: Job, };
 
 /**
  * One part of the list, and the sums of all the reports that have the text of the search.
@@ -194,11 +192,11 @@ find?: string | null | undefined,
 page?: number | null | undefined, };
 
 /**
- * The query string of the overview.
+ * The query string of a page that has only the repository.
  */
 export type Of = { repository?: string | null | undefined, };
 
-export type OverviewProps = { email: string, sums: ReadonlyArray<Sum>, of: Of, };
+export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, sums: ReadonlyArray<Sum>, of: Of, };
 
 /**
  * Stops or starts a queue. It is the only control of a person: ADR 1.
@@ -218,16 +216,29 @@ name: string,
  */
 isPaused: boolean, };
 
-export type QueueProps = { email: string, board: Board, look: Look, };
+export type QueueProps = { email: string, repositories: ReadonlyArray<string>, board: Board, look: Look, };
 
-export type ReportProps = { email: string, report: Finding, };
+export type ReportProps = { email: string, repositories: ReadonlyArray<string>, report: Finding, };
 
 /**
  * A report in the list.
  */
 export type ReportRow = { id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, };
 
-export type ReportsProps = { email: string, list: List, find: Find, };
+export type ReportsProps = { email: string, repositories: ReadonlyArray<string>, list: List, find: Find, };
+
+/**
+ * A repository in the list.
+ */
+export type Repository = { name: string, 
+/**
+ * If a person stopped its queue.
+ */
+isPaused: boolean, 
+/**
+ * The tasks that have no end.
+ */
+openTasks: number, };
 
 /**
  * A job in the list.
@@ -327,6 +338,7 @@ const parsers = parse.buildParsers<{
   ConnectProps: ConnectProps;
   ErrorProps: ErrorProps;
   Find: Find;
+  HomeProps: HomeProps;
   JobPath: JobPath;
   JobProps: JobProps;
   Look: Look;
@@ -343,6 +355,7 @@ const parsers = parse.buildParsers<{
 /** The declaration of the web app: the props of each component, each page and each action. */
 export const declaration = {
   components: {
+    "Home": parsers.HomeProps,
     "Queue": parsers.QueueProps,
     "Job": parsers.JobProps,
     "Overview": parsers.OverviewProps,
@@ -356,10 +369,11 @@ export const declaration = {
   pages: {
     "/queue": { component: "Queue", search: parsers.Look },
     "/jobs/{id}": { component: "Job", params: parsers.JobPath },
-    "/": { component: "Overview", search: parsers.Of },
+    "/": { component: "Home" },
+    "/overview": { component: "Overview", search: parsers.Of },
     "/reports": { component: "Reports", search: parsers.Find },
     "/reports/{id}": { component: "Report", params: parsers.JobPath },
-    "/connect": { component: "Connect" },
+    "/connect": { component: "Connect", search: parsers.Of },
   },
   actions: {
     "/actions/queue/pause": parsers.PauseQueue,
