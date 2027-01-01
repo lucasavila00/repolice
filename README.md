@@ -43,7 +43,18 @@ Say this to your AI, in a checkout of the repository:
 | "Do the decide tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI decides on the reports on which the two reviews do not agree. Use a strong model |
 | "Show me the checked reports of repolice for `<owner>/<name>`" | The AI lists the result |
 
-The AI needs the program `repolice` only for the first one. It needs git and Rust:
+What the AI needs for each one:
+
+| Step | What it reads | What it runs |
+| --- | --- | --- |
+| Push | A checkout at the newest commit of the main branch | git and `repolice push` |
+| Suspect | A checkout that has the commit of the task | Searches and git |
+| Review, decide | The same | Searches and git. It can also run the code, in a temporary copy |
+| Show the reports | Nothing | Nothing |
+
+No step changes the checkout. So all the subagents can use the same one, with no worktree and no virtual machine. Do not go to another commit there while they work. An AI that runs commands with nobody who looks is safer in a virtual machine or a container: this is your choice.
+
+The AI needs the program `repolice` only for the push. It needs git and Rust:
 
 ```sh
 cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli
