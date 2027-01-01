@@ -14,6 +14,8 @@ The lines above this text name the rule (a file), the package (a folder), the co
 
 A report is right also when no person sees a difference in the product, when the correction is hard, or when it adds code. It is never `wrong` for such a reason.
 
+A report is right also when a detail of it is wrong, such as its line, its example or its correction, but the code has the problem. Say then what is different.
+
 **Each step costs the same as all your steps before it.** So read only what you need. Put searches that do not depend on each other in one command.
 
 1. Read the rule, all the reports together, and the code around them.
