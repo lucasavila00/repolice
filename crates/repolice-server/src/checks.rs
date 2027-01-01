@@ -51,6 +51,18 @@ pub struct Place {
     pub fact: String,
 }
 
+/// The answer of a suspect task.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    /// The goal of the rule, what kind of thing the package is, and the answers to the questions of the rule.
+    pub summary: String,
+    /// How near the package is to the goal, and the weakest thing in it. It is no report.
+    pub opinion: String,
+    /// Each place that can break the rule. It can be empty.
+    pub places: Vec<Place>,
+}
+
 /// What a review says of a report.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,8 +95,8 @@ pub struct Report {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// Of a suspect task: each place that can break the rule. It can be empty.
-    Places(Vec<Place>),
+    /// Of a suspect task.
+    Found(Found),
     /// Of a review task: one for each report, in the order of the reports of the task.
     Outcomes(Vec<Outcome>),
 }
@@ -224,7 +236,9 @@ pub async fn done(
         return Ok(Err(why));
     }
     match answer {
-        Answer::Places(places) => suspected(&mut change, &job.queue, task, places).await?,
+        Answer::Found(Found { places, .. }) => {
+            suspected(&mut change, &job.queue, task, places).await?;
+        }
         Answer::Outcomes(outcomes) => {
             for (report, outcome) in task.reports.iter().zip(outcomes) {
                 review(&mut change, *report, outcome).await?;
@@ -363,10 +377,14 @@ fn check(asked: usize, answer: &Answer) -> Result<(), String> {
         if empty { Err("A text of the answer is empty.".to_owned()) } else { Ok(()) }
     };
     match (asked, answer) {
-        (0, Answer::Places(places)) => places
-            .iter()
-            .try_for_each(|place| filled(&[&place.file, &place.code, &place.rule, &place.fact])),
-        (0, Answer::Outcomes(_)) => Err("A suspect task needs `places`.".to_owned()),
+        (0, Answer::Found(Found { summary, opinion, places })) => {
+            // An AI that must explain the package and judge it cannot skip reading it.
+            filled(&[summary, opinion])?;
+            places
+                .iter()
+                .try_for_each(|place| filled(&[&place.file, &place.code, &place.rule, &place.fact]))
+        }
+        (0, Answer::Outcomes(_)) => Err("A suspect task needs `found`.".to_owned()),
         (asked, Answer::Outcomes(outcomes)) => {
             if asked != outcomes.len() {
                 let sent = outcomes.len();
@@ -376,6 +394,6 @@ fn check(asked: usize, answer: &Answer) -> Result<(), String> {
                 Outcome::Right(why) | Outcome::Wrong(why) | Outcome::Closed(why) => filled(&[why]),
             })
         }
-        (_, Answer::Places(_)) => Err("A review task needs `outcomes`.".to_owned()),
+        (_, Answer::Found(_)) => Err("A review task needs `outcomes`.".to_owned()),
     }
 }

@@ -35,6 +35,8 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
 | The server of repolice does tasks itself, for example with model calls. | A worker is always a separate program that uses `take` and `done` ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | repolice corrects code, opens pull requests, writes GitHub issues, or has a way to close a report directly. | It ends at a list of checked reports, and only a new investigation closes one. To close one and not correct it, write a judgement in the package ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). |
+| Call a right report trivial or noise because no user meets a bug, or measure a rule by its number of reports. | The goal in the rule says what real work is. A good rule gives few reports after the code is corrected: it then keeps the code good. |
+| Keep a goal of the owner only in the memory of an agent, or put it in a prompt of repolice. | The goal is in the rule, in the repository that it is for. The prompts say only how a task works. |
 | A release of repolice restarts aula-cloud, which is on the same VM. | Only the containers of repolice restart. |
 
 ## The pages
