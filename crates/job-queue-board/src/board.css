@@ -7,6 +7,8 @@
 .filters label { display: grid; gap: .2rem; font-size: .8rem; color: var(--soft); }
 .filters .find { flex: 1 1 14rem; }
 .filters select, .filters input { font: inherit; font-size: .95rem; padding: .4rem .55rem; border: 1px solid var(--axis); border-radius: 6px; background: var(--card); color: var(--ink); min-width: 0; }
+.queue { display: flex; align-items: center; gap: .9rem; margin-bottom: .75rem; padding: .5rem .5rem .5rem 1rem; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
+.queue span { flex: 1; color: var(--soft); font-size: .9rem; } .queue.stopped { border-color: #fbb315; } .queue.stopped span { color: var(--ink); }
 .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 45%), 1fr)); gap: .75rem; margin: 0; }
 .tile { padding: .8rem 1rem; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
 .tile dt { font-size: .85rem; color: var(--soft); }

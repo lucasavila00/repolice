@@ -8,7 +8,7 @@ Date: 2027-01-01. Status: accepted.
 
 **The page is only to watch.** It shows the queue, its numbers and each job. It has no button to retry, delete, add, edit or move a job.
 
-**The most that a person can control on the page is one pause for each queue.** It stops `take` for the full queue, and starts it again. It is not built: we add it when somebody needs it.
+**The most that a person can control on the page is one pause for each queue.** It stops `take` for the full queue, and starts it again. An agent that has a task can end it. `take` says to the others that a person paused the queue, so they stop.
 
 ## Why
 

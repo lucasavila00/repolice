@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = COALESCE($5, name) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token",
+  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = COALESCE($5, name) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token",
   "describe": {
     "columns": [
       {
@@ -88,5 +88,5 @@
       true
     ]
   },
-  "hash": "e2a318e0dd8aac57d9844a3e1e0f1a9366914b3efef8b12b8cfeccf7b6df03f6"
+  "hash": "dac36c8639dce81275be35c888835ae0e2823ea3460e998ddcf3b53500b035ee"
 }

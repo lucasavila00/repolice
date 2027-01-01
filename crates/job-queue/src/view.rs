@@ -11,7 +11,7 @@ pub enum State {
     Active,
     /// The next `take` can give it.
     Waiting,
-    /// Its group is stopped.
+    /// Its queue or its group is stopped.
     Paused,
     /// It ended with a result.
     Completed,
@@ -95,6 +95,14 @@ pub struct JobView {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
+/// A queue, and if it is stopped.
+pub struct Queue {
+    /// Its name.
+    pub name: String,
+    /// If `pause_queue` stopped it.
+    pub is_paused: bool,
+}
+
 /// The names that a filter can have.
 pub struct Kind {
     /// The queue.
@@ -141,6 +149,18 @@ pub async fn kinds(db: &mut PgConnection) -> sqlx::Result<Vec<Kind>> {
     sqlx::query_as!(Kind, "SELECT DISTINCT queue, name FROM jobs ORDER BY queue, name")
         .fetch_all(db)
         .await
+}
+
+/// The queues of a filter that have a job.
+pub async fn queues(db: &mut PgConnection, filter: &Filter) -> sqlx::Result<Vec<Queue>> {
+    sqlx::query_as!(
+        Queue,
+        r#"SELECT queue AS name, EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = jobs.queue) AS "is_paused!"
+             FROM jobs WHERE $1::TEXT IS NULL OR queue = $1 GROUP BY queue ORDER BY queue"#,
+        filter.queue.as_deref(),
+    )
+    .fetch_all(db)
+    .await
 }
 
 /// The number of jobs in each state that has one.

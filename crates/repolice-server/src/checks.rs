@@ -188,6 +188,11 @@ pub async fn take(
     Ok(Some(Taken { kind, ticket, task, places }))
 }
 
+/// If a person stopped the tasks of the repository.
+pub async fn is_paused(database: &PgPool, repository: &str) -> Result<bool, Failure> {
+    Ok(job_queue::is_paused(&mut *database.acquire().await?, repository).await?)
+}
+
 /// Saves the answer of a task, or says why it is refused.
 pub async fn done(
     database: &PgPool,
