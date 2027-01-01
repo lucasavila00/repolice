@@ -29,6 +29,30 @@ impl Display for Pair {
     }
 }
 
+/// A pair with its hashes of git: with the same hashes, the same check is not necessary again.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    /// The name of the rule: that of its file in `repolice/rules`, with no `.md`.
+    pub rule: String,
+    /// The path of the package.
+    pub package: String,
+    /// The hash of the file of the rule.
+    pub rule_hash: String,
+    /// The hash of the folder of the package.
+    pub package_hash: String,
+}
+
+/// The checks of a commit, as `repolice push` sends them to the server.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checks {
+    /// The full id of the commit.
+    pub commit: String,
+    /// One for each pair.
+    pub checks: Vec<Check>,
+}
+
 /// The file that the first agent writes for a pair.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

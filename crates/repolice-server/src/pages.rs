@@ -108,8 +108,19 @@ pub async fn home(
                 }
             }
             h2 { "Connect an AI" }
-            pre { "claude mcp add --transport http repolice " (mcp) }
-            p { "Then say to it: “check the repolice queue, take an item, do it”." }
+            h3 { "Claude Code" }
+            pre { "claude mcp add --scope user --transport http repolice " (mcp) }
+            p { "Then run " code { "/mcp" } " in Claude Code, and sign in." }
+            h3 { "OpenCode" }
+            pre { "opencode mcp add --global --url " (mcp) " repolice\nopencode mcp auth repolice" }
+            p { "The second command opens the sign-in in your browser." }
+            h2 { "Use it" }
+            p { "Say to your AI, in a checkout of the repository:" }
+            ul {
+                li { "“Push the checks of this repository to repolice.”" }
+                li { "“Take a suspect task from repolice, and do it.” A cheap model is enough." }
+                li { "“Take a review task from repolice, and do it.” Use a strong model." }
+            }
         }
     };
     Ok(page("The queue · repolice", &content))

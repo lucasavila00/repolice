@@ -7,14 +7,14 @@ the answer back. A person signs in with the OIDC issuer of the install, and sees
 
 # What it refuses
 
-- **The code of a repository.** The server has no git. Who pushes finds what changed, and sends the hashes.
+- **The code of a repository.** The server has no git. `repolice push` finds the checks, and sends the hashes.
 - **A model.** It starts no AI, and knows nothing of credits or cost.
 
 # What it exports
 
 | MCP tool | What it does |
 | --- | --- |
-| `push` | It adds checks: a rule and a package, with their hashes of git. The same check never comes two times, and a new one takes the place of an older one that waits |
+| `push` | It gives a command, `repolice push <url>`, which finds the checks in a checkout and sends them here. The URL works for five minutes. The same check never comes two times, and a new one takes the place of an older one that waits |
 | `take` | It gives the next task of a repository and its prompt. Nobody else gets it for two hours |
 | `done` | It checks the form of the answer and saves it. The places of a `suspect` task become a `review` task, but not a place that an issue reports already |
 | `fail` | It gives a task back with the reason, for another AI. After three attempts, the task ends |
@@ -25,6 +25,7 @@ After a wrong place, `take` gives no more tasks of that text of the rule.
 | --- | --- |
 | `/` | A person |
 | `/mcp` | An AI, with a token of this server |
+| `/push/<key>` | `repolice push`, with the URL of the tool `push` |
 | `/register`, `/authorize`, `/token`, `/.well-known/…` | An MCP client, for its sign-in: this server is its OAuth server |
 | `/login`, `/callback`, `/sign-out` | The browser, before and after the sign-in at the issuer |
 | `/health` | A probe |

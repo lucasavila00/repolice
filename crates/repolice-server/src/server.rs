@@ -16,10 +16,10 @@ use crate::answer::{Failure, text};
 use crate::config::Config;
 use crate::issuer::Discovery;
 use crate::paths::{AUTHORIZE, CALLBACK, MCP, OAUTH_RESOURCE, OAUTH_SERVER, REGISTER, TOKEN};
-use crate::{mcp, oauth, pages, session};
+use crate::{mcp, oauth, pages, push, session};
 
 pub struct Server {
-    pub config: Config,
+    pub config: Arc<Config>,
     pub database: PgPool,
     /// The network, for the issuer.
     pub http: Client,
@@ -30,13 +30,14 @@ pub struct Server {
 
 impl Server {
     pub fn new(config: Config, database: PgPool) -> Result<Arc<Self>, Failure> {
+        let config = Arc::new(config);
         // A server closes a connection that has no request for some seconds, and a request that is sent at that moment is
         // lost. So a request never uses a connection that was idle for more than one second.
         let http = Client::builder().pool_idle_timeout(Duration::from_secs(1));
         Ok(Arc::new(Self {
             http: http.redirect(Policy::none()).build()?,
             discovery: Discovery::default(),
-            tools: mcp::service(&config.app_url, database.clone()),
+            tools: mcp::service(&config, database.clone()),
             database,
             config,
         }))
@@ -55,6 +56,7 @@ pub fn router(server: &Arc<Server>) -> Router {
         .route(REGISTER, any(oauth::register))
         .route(TOKEN, any(oauth::token))
         .route(MCP, any(oauth::tools))
+        .route("/push/{key}", post(push::push))
         .route("/health", get(health))
         .with_state(server.clone())
 }

@@ -1,8 +1,10 @@
 //! Stories with the real program, each in a new git repository.
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::thread::{self, JoinHandle};
 
 use tempfile::TempDir;
 
@@ -495,4 +497,62 @@ fn the_program_prints_each_prompt() {
     }
     // The prompt shows the form that the program reads.
     assert!(repo.ok(&["prompt", "suspect"], "").contains(repolice_core::ANSWER));
+}
+
+/// A server for one request: its answer, and then the request that it got.
+fn server(answer: &'static str) -> (String, JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/push/key", listener.local_addr().unwrap());
+    let request = thread::spawn(move || {
+        let mut reader = BufReader::new(listener.accept().unwrap().0);
+        let (mut head, mut length) = (String::new(), 0);
+        while !head.ends_with("\r\n\r\n") {
+            let start = head.len();
+            reader.read_line(&mut head).unwrap();
+            if let Some(value) = head[start..].to_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        reader.get_mut().write_all(answer.as_bytes()).unwrap();
+        head + str::from_utf8(&body).unwrap()
+    });
+    (url, request)
+}
+
+#[test]
+fn push_sends_each_pair_of_a_commit_that_a_remote_has() {
+    let repo = Repo::new();
+    let only_here = repo.refused(&["push", "http://127.0.0.1:1/push/key"], "");
+    assert_eq!(only_here, "The last commit is only on this computer. Push it with git first.\n");
+    repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let (url, request) =
+        server("HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n1 new");
+    assert_eq!(repo.ok(&["push", &url], ""), "1 new\n");
+    let request = request.join().unwrap();
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /push/key "), "{head}");
+    let hash = |of: &str| {
+        let output = Command::new("git").args(["rev-parse", of]).current_dir(repo.path()).output();
+        String::from_utf8(output.unwrap().stdout).unwrap().trim_end().to_owned()
+    };
+    // The package `text` is excluded.
+    let check = serde_json::json!({
+        "rule": "no-panic",
+        "package": "crates/list",
+        "rule_hash": hash("HEAD:repolice/rules/no-panic.md"),
+        "package_hash": hash("HEAD:crates/list"),
+    });
+    let sent: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(sent, serde_json::json!({ "commit": hash("HEAD"), "checks": [check] }));
+
+    let (url, _) =
+        server("HTTP/1.1 403 Forbidden\r\ncontent-length: 3\r\nconnection: close\r\n\r\nold");
+    assert_eq!(repo.refused(&["push", &url], ""), "old\n");
+
+    repo.write("crates/list/src/lib.rs", "");
+    let changed = repo.refused(&["push", "http://127.0.0.1:1/push/key"], "");
+    assert!(changed.starts_with("The rules or the packages have changes."), "{changed}");
 }

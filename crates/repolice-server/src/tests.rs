@@ -2,12 +2,14 @@
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use repolice_core::{Check, Checks};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
-use crate::checks::{Answer, Check, Kind, Outcome, Place, Taken, done, fail, newest, push, take};
+use crate::checks::{self, Answer, Kind, Outcome, Place, Taken, done, fail, newest, take};
 use crate::config::{Config, Origin};
-
+use crate::push::{self, Key};
+use crate::sealed::{Use, seal_value};
 use crate::server::{Server, router};
 
 const SHOP: &str = "acme/shop";
@@ -33,6 +35,26 @@ fn place(file: &str) -> Place {
         code: "list[0]".to_owned(),
         rule: "A function never panics.".to_owned(),
         fact: "An empty list panics.".to_owned(),
+    }
+}
+
+async fn push(
+    database: &PgPool,
+    repository: &str,
+    commit: &str,
+    checks: &[Check],
+) -> Result<u64, crate::answer::Failure> {
+    let checks = Checks { commit: commit.to_owned(), checks: checks.to_vec() };
+    checks::push(database, repository, &checks).await
+}
+
+fn config() -> Config {
+    Config {
+        app_url: Origin::read("https://app.test").unwrap(),
+        oidc_issuer_url: "https://issuer.test".to_owned(),
+        oidc_client_id: "repolice".to_owned(),
+        client_secret: "secret".to_owned(),
+        token_signing_secret: "a secret of 32 characters or more".to_owned(),
     }
 }
 
@@ -172,13 +194,7 @@ async fn a_wrong_place_stops_this_text_of_the_rule(database: PgPool) {
 #[sqlx::test]
 async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
     tables(&database).await;
-    let config = Config {
-        app_url: Origin::read("https://app.test").unwrap(),
-        oidc_issuer_url: "https://issuer.test".to_owned(),
-        oidc_client_id: "repolice".to_owned(),
-        client_secret: "secret".to_owned(),
-        token_signing_secret: "a secret of 32 characters or more".to_owned(),
-    };
+    let config = config();
     push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
     let app = router(&Server::new(config, database).unwrap());
     let send = async |request: Request<Body>| app.clone().oneshot(request).await.unwrap();
@@ -198,4 +214,40 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
     let home = to_bytes(home.into_body(), usize::MAX).await.unwrap();
     let home = str::from_utf8(&home).unwrap();
     assert!(home.contains("Sign in") && !home.contains("crates/list"), "{home}");
+}
+
+#[sqlx::test]
+async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
+    tables(&database).await;
+    let config = config();
+    let secret = config.token_signing_secret.clone();
+    let url = push::url(&config, SHOP.to_owned()).unwrap();
+    let app = router(&Server::new(config, database.clone()).unwrap());
+    let checks =
+        Checks { commit: "c1".to_owned(), checks: vec![check("no-panic", "crates/list", "1")] };
+    let send = async |path: &str| {
+        let request = Request::post(path).header(header::CONTENT_TYPE, "application/json");
+        let request = request.body(Body::from(serde_json::to_vec(&checks).unwrap())).unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        let status = answer.status();
+        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    };
+
+    // An old key, and a key of another use.
+    let old = || Key { repository: SHOP.to_owned(), expires_at: 1 };
+    let other = Key { expires_at: i64::MAX, ..old() };
+    for key in [
+        seal_value(&secret, Use::Push, "", &old()).unwrap(),
+        seal_value(&secret, Use::Client, "", &other).unwrap(),
+        "mine".to_owned(),
+    ] {
+        assert_eq!(send(&format!("/push/{key}")).await.0, StatusCode::FORBIDDEN);
+    }
+    assert!(next(&database, None).await.is_none());
+
+    let path = url.strip_prefix("https://app.test").unwrap();
+    let added = send(path).await;
+    assert_eq!(added, (StatusCode::OK, "acme/shop: 1 new tasks of 1 checks.\n".to_owned()));
+    assert_eq!(next(&database, None).await.unwrap().task.check.package, "crates/list");
 }

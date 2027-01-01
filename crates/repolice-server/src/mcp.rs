@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use axum::http::request::Parts;
+use repolice_core::Check;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -19,18 +20,25 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 
 use crate::answer::Failure;
-use crate::checks::{self, Answer, Check, Kind, Taken, Task};
-use crate::config::Origin;
+use crate::checks::{self, Answer, Kind, Taken, Task};
+use crate::config::Config;
+use crate::push;
 use crate::sign_in::Person;
 
 pub type Service = StreamableHttpService<Tools, NeverSessionManager>;
 
 const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text. This is its queue. \
     To do work: call take with the repository of the person (<owner>/<name> on GitHub), do what its answer says, and send the \
-    result with done. Then call take again, until the person has what they asked for or the queue is empty.";
+    result with done. Then call take again, until the person has what they asked for or the queue is empty. \
+    To fill the queue: call push, and run the command that it gives.";
 
-/// The MCP server at `app`.
-pub fn service(app: &Origin, database: PgPool) -> Service {
+const INSTALL: &str =
+    "cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli";
+
+/// The MCP server of the install.
+pub fn service(config: &Arc<Config>, database: PgPool) -> Service {
+    let app = &config.app_url;
+    let tools = Tools { config: config.clone(), database };
     // `rmcp` lets an origin with no port match each port.
     let port = app.root.port_or_known_default().unwrap_or_default();
     let host = app.root.host_str().unwrap_or_default();
@@ -40,12 +48,12 @@ pub fn service(app: &Origin, database: PgPool) -> Service {
         .with_allowed_hosts([app.host.clone()])
         // A page of another site cannot call the tools: the MCP specification asks for this check.
         .with_allowed_origins([format!("{}://{host}:{port}", app.root.scheme())]);
-    let tools = Tools { database };
     StreamableHttpService::new(move || Ok(tools.clone()), Arc::default(), config)
 }
 
 #[derive(Clone)]
 pub struct Tools {
+    config: Arc<Config>,
     database: PgPool,
 }
 
@@ -54,9 +62,6 @@ pub struct Tools {
 struct PushInput {
     /// The repository on GitHub: <owner>/<name>.
     repository: String,
-    /// The full id of the commit of the hashes. It is on GitHub.
-    commit: String,
-    checks: Vec<Check>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -100,7 +105,7 @@ impl ServerHandler for Tools {
         Ok(ListToolsResult::with_all_items(vec![
             tool::<PushInput>(
                 "push",
-                "Adds the checks of a commit to the queue: one rule against one package each. A check that the queue had before, with the same hashes, is not added again.",
+                "Gives the command that adds the checks of a repository to the queue. You run it in a checkout of the repository. A check that the queue had before is not added again.",
             ),
             tool::<TakeInput>(
                 "take",
@@ -127,7 +132,7 @@ impl ServerHandler for Tools {
             person.ok_or_else(|| ErrorData::internal_error("the call has no person", None))?;
         let input = call.arguments.unwrap_or_default();
         let answer = match &*call.name {
-            "push" => self.push(input).await,
+            "push" => self.push(input),
             "take" => self.take(input, person).await,
             "done" => self.done(input).await,
             "fail" => self.fail(input).await,
@@ -157,13 +162,17 @@ fn read<T: DeserializeOwned>(input: Map<String, Value>) -> Result<T, String> {
 type Told = Result<Result<String, String>, Failure>;
 
 impl Tools {
-    async fn push(&self, input: Map<String, Value>) -> Told {
-        let PushInput { repository, commit, checks } = match read(input) {
+    fn push(&self, input: Map<String, Value>) -> Told {
+        let PushInput { repository } = match read(input) {
             Ok(input) => input,
             Err(why) => return Ok(Err(why)),
         };
-        let added = checks::push(&self.database, &repository, &commit, &checks).await?;
-        Ok(Ok(format!("{added} new tasks of {} checks.", checks.len())))
+        let text = format!(
+            "In a checkout of https://github.com/{repository}, at the newest commit of its main branch, run this command in the \
+             next five minutes:\n\nrepolice push {}\n\nIf the program is not there, install it first: {INSTALL}",
+            push::url(&self.config, repository.clone())?
+        );
+        Ok(Ok(text))
     }
 
     async fn take(&self, input: Map<String, Value>, person: &Person) -> Told {

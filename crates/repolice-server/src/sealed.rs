@@ -29,6 +29,8 @@ pub enum Use {
     SignIn,
     /// A sign-in at the issuer for the web app, in the cookie of its browser.
     Login,
+    /// The key of a URL of `repolice push`.
+    Push,
 }
 
 impl Use {
@@ -39,6 +41,7 @@ impl Use {
             Self::Consent => b"repolice: the consent pages",
             Self::SignIn => b"repolice: the sign-ins of the MCP clients",
             Self::Login => b"repolice: the sign-ins of the web app",
+            Self::Push => b"repolice: the URLs of repolice push",
         }
     }
 }
