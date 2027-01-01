@@ -1,6 +1,6 @@
 // The page components. contract.ts has the type of the props of each one.
 import type { Capabilities } from "@beff/diy";
-import { Banner, Button, ClipboardText, LinkButton, Text } from "@cloudflare/kumo";
+import { Banner, Button, ClipboardText, LayerCard, LinkButton, Text } from "@cloudflare/kumo";
 import { usePoll } from "@inertiajs/react";
 import { navigate, useAction, visitLink } from "aula-inertia/react";
 import { PageHeader } from "aula-ui/page-header";
@@ -8,6 +8,7 @@ import { type ReactNode, useSyncExternalStore } from "react";
 
 import { Board } from "./board/board.tsx";
 import { Job } from "./board/job.tsx";
+import { thousands } from "./board/texts.ts";
 import type { AppInertia, ClipboardCapability, ModeCapability } from "./capabilities.ts";
 import type {
   AuthorizeProps,
@@ -133,10 +134,11 @@ function QueuePage({
   capabilities,
   email,
   repositories,
+  needLook,
   board,
   look,
 }: QueueProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
-  useFresh("board");
+  useFresh("board", "needLook");
   const pause = useAction(capabilities, "/actions/queue/pause", {});
   const isDark = useIsDark(capabilities);
   const stays = { preserveState: true, preserveScroll: true };
@@ -149,6 +151,13 @@ function QueuePage({
       repositories={repositories}
       repository={look.queue}
     >
+      {/* No job waits for these checks: without this line, an empty queue looks as if there is nothing to do. */}
+      <LayerCard className="flex flex-wrap gap-x-2 px-4 py-3">
+        <strong>{needLook === 1 ? "1 check needs a look" : `${thousands(needLook)} checks need a look`}</strong>
+        <span className="text-kumo-subtle">
+          A suspect job is made when an AI asks for it, so these do not wait below.
+        </span>
+      </LayerCard>
       <Board
         board={board}
         look={look}

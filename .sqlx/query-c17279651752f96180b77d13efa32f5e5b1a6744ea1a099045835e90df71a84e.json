@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, key, \"group\", priority, job_state(jobs) AS \"state!\", data, result, error, attempts,\n               locked_by, locked_until, added_at, taken_at, finished_at\n             FROM jobs WHERE id = $1",
+  "query": "SELECT id, queue, name, key, \"group\", priority, job_state(jobs) AS \"state!\", data, result, error, attempts,\n               locked_by, locked_until, added_at, taken_at, job_ended_at(jobs) AS finished_at\n             FROM jobs WHERE job_matches(jobs, $1, $2, $3) AND ($4::TEXT IS NULL OR job_state(jobs) = $4)\n             ORDER BY job_ended_at(jobs) DESC NULLS FIRST, COALESCE(locked_until > now(), false) DESC, priority DESC, id\n             OFFSET $5 LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -167,16 +167,16 @@
         "ordinal": 15,
         "name": "finished_at",
         "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "finished_at"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
         "Int8"
       ]
     },
@@ -196,8 +196,8 @@
       true,
       false,
       true,
-      true
+      null
     ]
   },
-  "hash": "49553cbcf02f282816acb9d81a86b27f2b6ee7829e80ec3a5bf04fab42662374"
+  "hash": "c17279651752f96180b77d13efa32f5e5b1a6744ea1a099045835e90df71a84e"
 }

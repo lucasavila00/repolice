@@ -14,11 +14,10 @@ A job queue in Postgres, like BullMQ. A job has a name and JSON data. A worker t
 | --- | --- |
 | `migrate` | It makes the tables |
 | `add` | It adds jobs. A key that the queue has is not added again |
-| `replace` | It puts a new job in the place of one that waits, with the same number |
-| `take` | It locks the next job for a worker. A lock that ended frees its job |
+| `take` | It locks the next job for a worker, of the names that the worker can do. When none waits, it asks the app for a job to make: see below. A lock that ended frees its job, or ends it after its last attempt |
 | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 | `set_data` | It changes the data of a job that a worker has |
-| `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
+| `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until the number of attempts that it has |
 | `release` | It frees the job of a worker that was cancelled. This is no failure, and no attempt |
 | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
 | `after`, `completed` | They list the jobs that came after a job, and those that have a result, by a part of their data |
@@ -27,5 +26,12 @@ A job queue in Postgres, like BullMQ. A job has a name and JSON data. A worker t
 | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
 
 Each function takes a connection, so an app can use more than one in its own transaction.
+
+# A job that is made when a worker asks
+
+Some work does not wait in a list: the app knows only when a worker asks if there is something to do. So `take` gets a
+function of the app, the source. When no job waits, `take` asks it. It gives the job to make for this worker, or none. `take`
+adds this job with its lock, so no other worker can take it, and from then on it is a job as each other one. A queue that is
+paused asks no source. An app with no source gives `no_source`.
 
 <!-- cargo-rdme end -->

@@ -26,7 +26,7 @@ pub struct Key {
     pub expires_at: i64,
 }
 
-/// A URL that adds checks to the queue of `repository`.
+/// A URL that takes the checks of `repository`.
 pub fn url(config: &Config, repository: String) -> Result<String, Failure> {
     let key = Key { repository, expires_at: now()? + SECONDS };
     let key = sealed::seal_value(&config.token_signing_secret, Use::Push, "", &key)?;
@@ -45,7 +45,7 @@ pub async fn push(
         let old = "This URL does not work. It works for five minutes: get a new one from the MCP tool push.";
         return Ok(text(StatusCode::FORBIDDEN, old));
     };
-    let added = checks::push(&server.database, &repository, &sent).await?;
+    let need = checks::push(&server.database, &repository, &sent).await?;
     let all = sent.checks.len();
-    Ok(text(StatusCode::OK, format!("{repository}: {added} new tasks of {all} checks.")))
+    Ok(text(StatusCode::OK, format!("{repository}: {need} of {all} checks need new looks.")))
 }

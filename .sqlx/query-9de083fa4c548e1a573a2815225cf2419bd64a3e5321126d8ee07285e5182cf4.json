@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM checks WHERE repository = $1 ORDER BY rule, package FOR UPDATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9de083fa4c548e1a573a2815225cf2419bd64a3e5321126d8ee07285e5182cf4"
+}

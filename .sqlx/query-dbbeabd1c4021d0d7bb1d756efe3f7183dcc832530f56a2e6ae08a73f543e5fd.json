@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET lock_token = NULL, locked_until = NULL, error = $2,\n             finished_at = CASE WHEN attempts >= most_attempts THEN now() END\n           WHERE lock_token = $1 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dbbeabd1c4021d0d7bb1d756efe3f7183dcc832530f56a2e6ae08a73f543e5fd"
+}

@@ -1,20 +1,26 @@
-//! The tasks of repolice, built on `job-queue`: a repository is a queue, and a task is a job.
+//! The checks and the tasks of repolice.
 //!
-//! | Job | Its data | What its end does |
+//! **A check** is a row of the table `checks`: a rule and a package, as the last `push` saw them. It is not a task that waits. It is
+//! a thing that we want to be true: `LOOKS` different models looked at this code. A change of the code makes it false again.
+//!
+//! **A task** is a job of `job-queue`. A repository is a queue.
+//!
+//! | Job | What makes it | What its end does |
 //! | --- | --- | --- |
-//! | `suspect` | `Task` with no reports | Its places become initial reports. The open reports become a `review` job |
-//! | `review`, for a cheap model | `Task` with the ids of its reports | The first one adds a second one, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
-//! | `decide`, for a strong model | `Task` with the reports on which the two reviews do not agree | Each report is right, wrong or closed |
+//! | `suspect`: one look at a check | `take`, for the model that asks | Its places become initial reports. After the look of the last model that we need, the open reports become a `review` job. A later look adds one only for its new places |
+//! | `review`, for a cheap model | The end of a look | The first one adds a second one, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
+//! | `decide`, for a strong model | The end of a second review | Each report is right, wrong or closed |
 //!
-//! A suspect task is about what changed in the package after its last check with the same text of the rule. With no such check, it is
-//! about the full package. A model can read only the lines that changed, so a package that is quiet has a full check too.
+//! A look is about what changed in the package after the last look of the same model with the same text of the rule. With no such
+//! look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
 //!
 //! The server reads no code. Who pushes finds what changed, and the answer is checked only for its form.
 
+use std::fmt::Display;
 use std::mem::discriminant;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use job_queue::view::{Filter, State, counts};
 use job_queue::{Job, NewJob};
 use repolice_core::{Check, Checks};
@@ -27,11 +33,15 @@ use crate::answer::Failure;
 
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
+/// This number of different models looks at each check before its reports have a review. Nobody checks the answer "no places", and a
+/// model makes the same mistake again. Another model often does not.
+const LOOKS: usize = 2;
 /// A package is quiet when it did not change for this time.
-const QUIET_HOURS: i64 = 3;
+const QUIET_HOURS: i32 = 3;
 const SAVED: &str = "Saved.";
-const OLD: &str = "Your task has its end, but the rule or the package changed while you did it. Your answer is saved, and a newer task does the check again on the new code.";
-const NO_TICKET: &str = "No open task has this ticket: it has an end, or it went back to the queue, or another AI took it after two hours. Call take for the next one.";
+const OLD_LOOK: &str = "Saved. But the rule or the package changed while you did the task, or its full check is due now. So your places are saved, and your look does not count: the check still needs one.";
+const OLD_REVIEW: &str = "Saved. But a newer review has the same reports and reads newer code, so only its verdicts count.";
+const NO_TICKET: &str = "No open task has this ticket: it has an end, or you gave it back, or its two hours ended. Call take for the next one.";
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -135,10 +145,10 @@ pub struct Task {
     /// Of a second review and of a decide task: what each review before it says, in the order of the reports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<Vec<Outcome>>,
-    /// This check is about the full package, also when it had a check before.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub full: bool,
-    /// The commit of the last check, when this one is only about what changed after it. `take` writes it.
+    /// The model that does the task, as `model_name` writes it. `take` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Of a suspect task: the commit of the last look of this model, when this one is only about what changed after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
 }
@@ -148,35 +158,96 @@ impl Task {
         Ok(serde_json::from_value(job.data.clone())?)
     }
 
-    fn job(&self, kind: Kind) -> Result<NewJob, Failure> {
-        let Check { rule, package, rule_hash, package_hash } = &self.check;
+    /// `of` makes the key a new one: the queue never adds the same key again.
+    fn job(&self, kind: Kind, of: impl Display) -> Result<NewJob, Failure> {
+        let Check { rule, package, rule_hash, .. } = &self.check;
         let name = kind.name();
         let second = if kind == Kind::Review && self.before.len() == 1 { " 2" } else { "" };
-        let full = if self.full { " full" } else { "" };
-        // With the hashes, the same check never runs two times.
-        let mut key = format!("{name}{full}{second} {package} {rule} {package_hash} {rule_hash}");
-        // The places of an old answer have a review of their own, with the same hashes as the review of the newer task.
-        if let Some(first) = self.reports.first() {
-            key = format!("{key} {first}");
-        }
         Ok(NewJob {
             name: name.to_owned(),
-            key,
-            group: group(&self.check),
-            // Real work ends before a new search, and a change is searched before a package that is quiet.
-            priority: match kind {
-                Kind::Suspect if self.full => -1,
-                Kind::Suspect => 0,
-                Kind::Review | Kind::Decide => 1,
-            },
+            key: format!("{name}{second} {package} {rule} {of}"),
+            // This text of the rule.
+            group: format!("{rule} {rule_hash}"),
+            priority: 0,
+            // A look that fails is not tried again: its check still needs one, and the next model that asks gets it.
+            most_attempts: if kind == Kind::Suspect { 1 } else { 3 },
             data: serde_json::to_value(self)?,
         })
     }
 }
 
-/// This text of the rule.
-fn group(check: &Check) -> String {
-    format!("{} {}", check.rule, check.rule_hash)
+/// A row of the table `checks`.
+struct Row {
+    commit: String,
+    check: Check,
+    changed_at: DateTime<Utc>,
+    looked_by: Vec<String>,
+    is_full: bool,
+}
+
+impl Row {
+    /// If this model can look at it: it did not finish a look at these hashes, and has none that runs.
+    fn is_for(&self, model: &str, running: &[(i64, Task)]) -> bool {
+        let has = |(_, task): &(i64, Task)| {
+            task.model.as_deref() == Some(model) && task.check == self.check
+        };
+        !self.looked_by.iter().any(|one| one == model) && !running.iter().any(has)
+    }
+}
+
+/// Holds the checks of a repository until the end of the transaction. So each change of them sees the one before it, and two models
+/// that ask at the same moment do not get the same look. Read the checks and the jobs only after it.
+async fn hold(db: &mut PgConnection, repository: &str) -> Result<(), Failure> {
+    sqlx::query!(
+        "SELECT FROM checks WHERE repository = $1 ORDER BY rule, package FOR UPDATE",
+        repository,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The checks of a repository.
+async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failure> {
+    let rows = sqlx::query!(
+        "SELECT commit, rule, package, rule_hash, package_hash, changed_at, looked_by, is_full
+           FROM checks WHERE repository = $1 ORDER BY rule, package",
+        repository,
+    )
+    .fetch_all(db)
+    .await?;
+    let rows = rows.into_iter().map(|row| Row {
+        commit: row.commit,
+        check: Check {
+            rule: row.rule,
+            package: row.package,
+            rule_hash: row.rule_hash,
+            package_hash: row.package_hash,
+        },
+        changed_at: row.changed_at,
+        looked_by: row.looked_by,
+        is_full: row.is_full,
+    });
+    Ok(rows.collect())
+}
+
+/// Each repository that has checks, and how many of its checks still need a look.
+pub async fn repositories(database: &PgPool) -> Result<Vec<(String, i64)>, Failure> {
+    let rows = sqlx::query!(
+        r#"SELECT repository, count(*) FILTER (WHERE cardinality(looked_by) < $1) AS "need!"
+             FROM checks GROUP BY repository ORDER BY repository"#,
+        i32::try_from(LOOKS)?,
+    )
+    .fetch_all(database)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.repository, row.need)).collect())
+}
+
+/// One form for the name of a model. The same model at two providers, or with another price, is one model: so the part before the
+/// last `/` and the part after `:` go away.
+pub fn model_name(written: &str) -> String {
+    let name = written.rsplit('/').next().unwrap_or_default();
+    name.split(':').next().unwrap_or_default().trim().to_lowercase()
 }
 
 /// A task that an AI has now.
@@ -188,110 +259,84 @@ pub struct Taken {
     pub reports: Vec<Report>,
 }
 
-/// Adds a suspect task for each check that the queue never had: the number of new ones. `checks` are all those of the commit.
+/// Saves the checks of a commit, which are all those of the repository: the number of those that need new looks. They are new, or a
+/// hash changed, or the package is quiet and only its changes had a look.
 ///
-/// When an older check of the rule and the package waits, the new one takes its place in the queue. So a package that changes at
-/// each commit has one task that waits, and its turn comes.
-///
-/// The tasks that wait and are old go away: those of a rule or a package that is not there now, and those for which a new task
-/// does the work again. The open reports of a rule or a package that is not there now close: no task can look at them again.
-///
-/// A package that is quiet gets a full check, when the last one was only about a change.
+/// The checks of a rule or a package that is not there now go away. So do their reviews that wait, and their open reports close: no
+/// task can look at them again.
 pub async fn push(
     database: &PgPool,
     repository: &str,
     Checks { commit, checks }: &Checks,
 ) -> Result<u64, Failure> {
+    // A repository with no rule or no package is a mistake, and no reason to close all its reports.
+    if checks.is_empty() {
+        return Ok(0);
+    }
+    let texts = |of: fn(&Check) -> &String| checks.iter().map(of).cloned().collect::<Vec<_>>();
+    let (rules, packages) = (texts(|check| &check.rule), texts(|check| &check.package));
     let mut change = database.begin().await?;
-    let job = |check: &Check, full: bool| {
-        let (commit, check) = (commit.clone(), check.clone());
-        Task { commit, check, reports: vec![], before: vec![], full, base: None }.job(Kind::Suspect)
-    };
-    let jobs = checks.iter().map(|check| job(check, false)).collect::<Result<Vec<_>, _>>()?;
-    let mut added = 0;
-    for (id, old) in open(&mut change, repository, Kind::Suspect).await? {
-        let new = checks.iter().zip(&jobs).find(|(check, _)| is_same_pair(check, &old));
-        // A task with a higher number is newer, and `done` needs this. So only the newest one of the two gives its number.
-        if let Some((check, job)) = new
-            && *check != old
-            && newer(&mut change, repository, id, check).await?.is_empty()
-            && job_queue::replace(&mut change, repository, id, job).await?
-        {
-            added += 1;
-        }
-    }
-    added += job_queue::add(&mut change, repository, &jobs).await?;
-    let open = open(&mut change, repository, Kind::Suspect).await?;
-    let is_old = |old: &Check| {
-        let is_there = checks.iter().any(|check| is_same_pair(check, old));
-        let is_done_again =
-            open.iter().any(|(_, new)| is_same_pair(new, old) && checks.contains(new));
-        !checks.contains(old) && (!is_there || is_done_again)
-    };
-    for kind in KINDS {
-        remove_old(&mut change, repository, kind, is_old).await?;
-    }
-    if !checks.is_empty() {
-        close_gone(&mut change, repository, commit, checks).await?;
-    }
-    let quiet = quiet(&mut change, repository, checks).await?;
-    let full = quiet.iter().map(|check| job(check, true)).collect::<Result<Vec<_>, _>>()?;
-    added += job_queue::add(&mut change, repository, &full).await?;
+    hold(&mut change, repository).await?;
+    let changed = sqlx::query!(
+        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash)
+           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[])
+           ON CONFLICT (repository, rule, package) DO UPDATE SET rule_hash = excluded.rule_hash, package_hash = excluded.package_hash,
+               changed_at = now(), looked_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT
+             WHERE (old.rule_hash, old.package_hash) <> (excluded.rule_hash, excluded.package_hash)",
+        repository,
+        commit,
+        &rules,
+        &packages,
+        &texts(|check| &check.rule_hash),
+        &texts(|check| &check.package_hash),
+    )
+    .execute(&mut *change)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM checks WHERE repository = $1 AND (rule, package) NOT IN (SELECT * FROM UNNEST($2::TEXT[], $3::TEXT[]))",
+        repository,
+        &rules,
+        &packages,
+    )
+    .execute(&mut *change)
+    .await?;
+    // The code of a check that did not change is the same at this commit, and the rest of the repository is newer.
+    sqlx::query!("UPDATE checks SET commit = $2 WHERE repository = $1", repository, commit)
+        .execute(&mut *change)
+        .await?;
+    let quiet = sqlx::query!(
+        "UPDATE checks SET looked_by = DEFAULT, had_difference = DEFAULT, is_full = true
+           WHERE repository = $1 AND had_difference AND cardinality(looked_by) >= $2
+             AND changed_at <= now() - make_interval(hours => $3)",
+        repository,
+        i32::try_from(LOOKS)?,
+        QUIET_HOURS,
+    )
+    .execute(&mut *change)
+    .await?;
+    let is_gone = |old: &Check| !checks.iter().any(|check| is_same_pair(check, old));
+    remove_reviews(&mut change, repository, is_gone).await?;
+    close_gone(&mut change, repository, commit, &rules, &packages).await?;
     change.commit().await?;
-    Ok(added)
+    Ok(changed.rows_affected() + quiet.rows_affected())
 }
 
-/// The checks that have no open task, and whose last check was about a change and is some hours old.
-async fn quiet<'a>(
-    db: &mut PgConnection,
-    repository: &str,
-    checks: &'a [Check],
-) -> Result<Vec<&'a Check>, Failure> {
-    let mut busy = Vec::new();
-    for kind in KINDS {
-        busy.extend(open(db, repository, kind).await?);
-    }
-    let mut quiet = Vec::new();
-    for check in checks {
-        if busy.iter().any(|(_, open)| is_same_pair(open, check)) {
-            continue;
-        }
-        if let Some(last) = checked_before(db, repository, check).await?.last()
-            && Task::of(last)?.base.is_some()
-            && (Utc::now() - last.added_at).num_hours() >= QUIET_HOURS
-        {
-            quiet.push(check);
-        }
-    }
-    Ok(quiet)
-}
-
-/// The suspect tasks of this package and this text of the rule that have an answer. The newest one is the last.
-async fn checked_before(
-    db: &mut PgConnection,
-    repository: &str,
-    Check { rule, package, rule_hash, .. }: &Check,
-) -> Result<Vec<Job>, Failure> {
-    let same = json!({ "rule": rule, "package": package, "rule_hash": rule_hash });
-    Ok(job_queue::completed(db, repository, Kind::Suspect.name(), &same).await?)
-}
-
-/// Closes the open reports of each rule and package that is not in `checks`, which are all those of the commit.
+/// Closes the open reports of each rule and package that is not one of these, which are all those of the commit.
 async fn close_gone(
     db: &mut PgConnection,
     repository: &str,
     commit: &str,
-    checks: &[Check],
+    rules: &[String],
+    packages: &[String],
 ) -> Result<(), Failure> {
-    let texts = |of: fn(&Check) -> &String| checks.iter().map(of).cloned().collect::<Vec<_>>();
     sqlx::query!(
         "UPDATE reports SET state = 'closed', why = $2, reviewed_at = now()
            WHERE repository = $1 AND state IN ('initial', 'right')
              AND (rule, package) NOT IN (SELECT * FROM UNNEST($3::TEXT[], $4::TEXT[]))",
         repository,
         format!("The package or the rule is not in the repository at the commit {commit}."),
-        &texts(|check| &check.rule),
-        &texts(|check| &check.package),
+        rules,
+        packages,
     )
     .execute(db)
     .await?;
@@ -302,52 +347,87 @@ fn is_same_pair(a: &Check, b: &Check) -> bool {
     a.rule == b.rule && a.package == b.package
 }
 
-/// The number and the check of each task that has no end.
+/// The number and the data of each task that has no end.
 async fn open(
     db: &mut PgConnection,
     repository: &str,
     kind: Kind,
-) -> Result<Vec<(i64, Check)>, Failure> {
+) -> Result<Vec<(i64, Task)>, Failure> {
     let jobs = job_queue::open(db, repository, kind.name()).await?;
-    jobs.iter().map(|job| Ok((job.id, Task::of(job)?.check))).collect()
+    jobs.iter().map(|job| Ok((job.id, Task::of(job)?))).collect()
 }
 
-/// Removes the tasks that no AI has and that `is_old` names.
-async fn remove_old(
+/// Removes the `review` and `decide` tasks that no AI has and whose check `is_old` names.
+async fn remove_reviews(
     db: &mut PgConnection,
     repository: &str,
-    kind: Kind,
     is_old: impl Fn(&Check) -> bool,
 ) -> Result<(), Failure> {
-    let tasks = open(db, repository, kind).await?;
-    let old: Vec<_> = tasks.iter().filter(|(_, check)| is_old(check)).map(|(id, _)| *id).collect();
-    job_queue::remove(db, &old).await?;
+    let mut tasks = open(db, repository, Kind::Review).await?;
+    tasks.extend(open(db, repository, Kind::Decide).await?);
+    tasks.retain(|(_, task)| is_old(&task.check));
+    job_queue::remove(db, &tasks.iter().map(|(id, _)| *id).collect::<Vec<_>>()).await?;
     Ok(())
 }
 
-/// Gives the next task to `person`.
+/// The suspect job for this model: of the checks that it can look at, the one with the fewest looks.
+async fn look(
+    db: &mut PgConnection,
+    repository: &str,
+    model: &str,
+) -> Result<Option<NewJob>, Failure> {
+    hold(db, repository).await?;
+    let running = open(db, repository, Kind::Suspect).await?;
+    let mut rows = rows(db, repository).await?;
+    rows.retain(|row| row.is_for(model, &running));
+    let next = rows.into_iter().min_by_key(|row| {
+        // A look that runs counts too. If not, all the agents that ask at the same time look at one check.
+        let runs = running.iter().filter(|(_, task)| task.check == row.check).count();
+        // A change comes before a package that is quiet, and then the one that waits for the longest time.
+        (row.looked_by.len() + runs, row.is_full, row.changed_at)
+    });
+    let Some(Row { commit, check, is_full, .. }) = next else { return Ok(None) };
+    let base = if is_full {
+        None
+    } else {
+        let Check { rule, package, rule_hash, .. } = &check;
+        let same =
+            json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
+        let before = job_queue::completed(db, repository, Kind::Suspect.name(), &same).await?;
+        before.last().map(Task::of).transpose()?.map(|last| last.commit)
+    };
+    let model = Some(model.to_owned());
+    let task = Task { commit, check, reports: vec![], before: vec![], model, base };
+    // The same model can look again at the same hashes, for example after it stopped. So the key has the time.
+    Ok(Some(task.job(Kind::Suspect, Utc::now().timestamp_micros())?))
+}
+
+/// Gives the next task to `person`, whose AI is `model`: a name from `model_name`.
 pub async fn take(
     database: &PgPool,
     repository: &str,
     kind: Option<Kind>,
+    model: &str,
     person: &str,
 ) -> Result<Option<Taken>, Failure> {
     let mut change = database.begin().await?;
-    let name = kind.map(Kind::name);
-    let Some(job) = job_queue::take(&mut change, repository, name, person, LOCK).await? else {
+    let kinds = kind.map_or(KINDS.to_vec(), |kind| vec![kind]);
+    let names: Vec<_> = kinds.iter().map(|kind| kind.name()).collect();
+    let source = async |db: &mut PgConnection| {
+        if kinds.contains(&Kind::Suspect) { look(db, repository, model).await } else { Ok(None) }
+    };
+    let job = job_queue::take(&mut change, repository, &names, person, LOCK, source).await?;
+    let Some(job) = job else {
+        // `take` ended the tasks whose lock ended.
+        change.commit().await?;
         return Ok(None);
     };
     let mut task = Task::of(&job)?;
     let ticket = job.lock_token.ok_or("a job that was taken has no token")?;
     let kind = Kind::of(&job.name)?;
-    if kind == Kind::Suspect && !task.full {
-        // Not at the push: a task can have its end after it. An answer can come late, so the number says which check is the newest.
-        let before = checked_before(&mut change, repository, &task.check).await?;
-        let last = before.iter().rfind(|before| before.id < job.id);
-        task.base = last.map(Task::of).transpose()?.map(|last| last.commit);
-        job_queue::set_data(&mut change, &ticket, &serde_json::to_value(&task)?).await?;
-    }
-    let reports = if kind == Kind::Suspect && task.base.is_some() {
+    task.model = Some(model.to_owned());
+    job_queue::set_data(&mut change, &ticket, &serde_json::to_value(&task)?).await?;
+    let reports = if task.base.is_some() {
         sqlx::query_as!(
             Report,
             "SELECT rule, package, file, code, sentence, fact, state, why FROM reports
@@ -386,29 +466,36 @@ pub struct Ended {
     pub line: String,
 }
 
-/// How many tasks of each kind wait, and how many an AI has: the only thing that says if the queue is empty.
-pub async fn left(db: &mut PgConnection, repository: &str) -> Result<String, Failure> {
-    let mut left = Vec::new();
-    for kind in KINDS {
+/// What is left to do in a queue.
+pub struct Left {
+    /// The checks that still need a look, of any model.
+    pub need: usize,
+    /// All the numbers, for an AI of one model: the only thing that says if the queue is empty.
+    pub line: String,
+}
+
+/// What is left to do, for an AI of the model `model`.
+pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Result<Left, Failure> {
+    let running = open(db, repository, Kind::Suspect).await?;
+    let rows = rows(db, repository).await?;
+    let need = rows.iter().filter(|row| row.looked_by.len() < LOOKS).count();
+    let can = rows.iter().filter(|row| row.is_for(model, &running)).count();
+    let runs = running.len();
+    let mut line = format!(
+        "suspect {need} checks need a look, this model can look at {can} checks, {runs} run"
+    );
+    for kind in [Kind::Review, Kind::Decide] {
         let name = kind.name();
         let filter =
             Filter { queue: Some(repository.to_owned()), name: Some(name.to_owned()), find: None };
         let counts = counts(db, &filter).await?;
         let of = |state| counts.iter().find(|(it, _)| *it == state).map_or(0, |(_, count)| *count);
-        left.push(format!("{name} {} wait, {} run", of(State::Waiting), of(State::Active)));
+        line += &format!("; {name} {} wait, {} run", of(State::Waiting), of(State::Active));
     }
-    Ok(left.join("; "))
+    Ok(Left { need, line })
 }
 
 /// Saves the answer of a task and says so, or says why it is refused.
-///
-/// The task is old when `push` added a newer suspect task of its rule and package. What its answer says is still useful, so its reports
-/// and verdicts stay, but the next work is on the new code:
-///
-/// | The newer suspect task | The places of an old answer | The verdicts of an old answer |
-/// | --- | --- | --- |
-/// | is open | They become reports. The review of the newer task takes them | They count. That review looks at the right ones again |
-/// | has its end | They become reports, with a review of their own | They stay only in the job: that review has the same reports, and read newer code |
 pub async fn done(
     database: &PgPool,
     ticket: &str,
@@ -428,78 +515,107 @@ pub async fn done(
     };
     let Check { rule, package, .. } = &task.check;
     let this = format!("DONE task {}: {} {rule} {package}{places}.", job.id, job.name);
-    let newer = newer(&mut change, &job.queue, job.id, &task.check).await?;
-    match (answer, newer.last()) {
-        (Answer::Found(Found { places, .. }), None) => {
-            suspected(&mut change, &job.queue, task, places).await?;
+    let model = task.model.clone().unwrap_or_default();
+    hold(&mut change, &job.queue).await?;
+    let said = match answer {
+        Answer::Found(Found { places, .. }) => {
+            if looked(&mut change, &job, &task, &model, places).await? { SAVED } else { OLD_LOOK }
         }
-        (Answer::Found(Found { places, .. }), Some(newest)) => {
-            let (_, reports) = save(&mut change, &job.queue, &task.check, places).await?;
-            if newest.result.is_some() {
-                let task = Task { reports, ..Task::of(newest)? };
-                add_review(&mut change, &job.queue, task).await?;
+        Answer::Outcomes(outcomes) => {
+            if reviewed(&mut change, &job, task, outcomes).await? {
+                SAVED
+            } else {
+                OLD_REVIEW
             }
         }
-        (Answer::Outcomes(outcomes), newest) => {
-            if newer.iter().all(|job| job.result.is_none()) {
-                let (kind, is_old) = (Kind::of(&job.name)?, newest.is_some());
-                reviewed(&mut change, &job.queue, kind, task, outcomes, is_old).await?;
-            }
-        }
-    }
+    };
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
-    let line = format!("{this} Queue: {}.", left(&mut change, &job.queue).await?);
+    let line = format!("{this} Queue: {}.", left(&mut change, &job.queue, &model).await?.line);
     change.commit().await?;
-    Ok(Ok(Ended { said: if newer.is_empty() { SAVED } else { OLD }, line }))
+    Ok(Ok(Ended { said, line }))
 }
 
-/// The suspect tasks of this rule and package that came after the task `id`, and that did not fail. The newest one is the last.
-async fn newer(
-    db: &mut PgConnection,
-    repository: &str,
-    id: i64,
-    Check { rule, package, .. }: &Check,
-) -> Result<Vec<Job>, Failure> {
-    let pair = json!({ "rule": rule, "package": package });
-    Ok(job_queue::after(db, repository, id, Kind::Suspect.name(), &pair).await?)
-}
-
-/// Saves the places of a check as reports, and adds their review. It takes the place of an older review of the rule and the package.
+/// Saves the places of a look as reports, and adds a review when it is time. `false`: the look does not count, because it is not
+/// about the code that the check has now, or it is about a change and a full look is due.
 ///
-/// The review also gets the other open reports of the two: this is how a report closes after a change of the code or a judgement.
-async fn suspected(
+/// The look of the last model that we need adds a review of all the open reports of the rule and the package: this is how a report
+/// closes after a change of the code or a judgement. It takes the place of an older review that waits. After it, only the new places
+/// of a look have a review.
+async fn looked(
     db: &mut PgConnection,
-    repository: &str,
-    task: Task,
+    job: &Job,
+    task: &Task,
+    model: &str,
     places: &[Place],
-) -> Result<(), Failure> {
-    for kind in [Kind::Review, Kind::Decide] {
-        remove_old(db, repository, kind, |old| is_same_pair(old, &task.check)).await?;
+) -> Result<bool, Failure> {
+    let repository = &*job.queue;
+    let Check { rule, package, .. } = &task.check;
+    let (found, new) = save(db, repository, &task.check, places).await?;
+    let mut rows = rows(db, repository).await?.into_iter();
+    let Some(row) = rows.find(|row| is_same_pair(&row.check, &task.check)) else {
+        return Ok(false);
+    };
+    let counts = row.check == task.check
+        && !(row.is_full && task.base.is_some())
+        && !row.looked_by.iter().any(|one| one == model);
+    let looks = row.looked_by.len() + usize::from(counts);
+    if counts {
+        sqlx::query!(
+            "UPDATE checks SET looked_by = array_append(looked_by, $4), had_difference = had_difference OR $5
+               WHERE repository = $1 AND rule = $2 AND package = $3",
+            repository,
+            rule,
+            package,
+            model,
+            task.base.is_some(),
+        )
+        .execute(&mut *db)
+        .await?;
+        // A closed report comes back when its line is found again: a correction or a judgement can go away. A wrong one comes back
+        // only when the text of the rule is also another one than at its verdict.
+        sqlx::query!(
+            "UPDATE reports SET found_again = true
+               WHERE id = ANY($1) AND (state = 'closed' OR (state = 'wrong' AND rule_hash IS DISTINCT FROM $2))",
+            &found,
+            task.check.rule_hash,
+        )
+        .execute(&mut *db)
+        .await?;
     }
-    let (found, _) = save(db, repository, &task.check, places).await?;
-    // A closed report comes back when its line is found again: a correction or a judgement can go away. A wrong one comes back only
-    // when the text of the rule is also another one than at its verdict.
-    let reports = sqlx::query_scalar!(
-        "SELECT id FROM reports
-           WHERE repository = $1 AND rule = $2 AND package = $3
-             AND (state IN ('initial', 'right')
-               OR (id = ANY($4) AND (state = 'closed' OR rule_hash IS DISTINCT FROM $5)))
-           ORDER BY id",
-        repository,
-        task.check.rule,
-        task.check.package,
-        &found,
-        task.check.rule_hash,
-    )
-    .fetch_all(&mut *db)
-    .await?;
-    add_review(db, repository, Task { reports, ..task }).await
+    let reports = if counts && looks == LOOKS {
+        remove_reviews(db, repository, |old| is_same_pair(old, &task.check)).await?;
+        sqlx::query_scalar!(
+            "SELECT id FROM reports
+               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state IN ('initial', 'right') OR found_again)
+               ORDER BY id",
+            repository,
+            rule,
+            package,
+        )
+        .fetch_all(&mut *db)
+        .await?
+    } else if looks >= LOOKS {
+        new
+    } else {
+        vec![]
+    };
+    if !reports.is_empty() {
+        let (commit, check) = (row.commit, row.check);
+        let review = Task { commit, check, reports, before: vec![], model: None, base: None };
+        add_after(db, job, Kind::Review, &review).await?;
+    }
+    Ok(counts)
 }
 
-async fn add_review(db: &mut PgConnection, repository: &str, task: Task) -> Result<(), Failure> {
-    if !task.reports.is_empty() {
-        job_queue::add(db, repository, &[task.job(Kind::Review)?]).await?;
-    }
+/// Adds the task that comes after the end of `job`. There is at most one.
+async fn add_after(
+    db: &mut PgConnection,
+    job: &Job,
+    kind: Kind,
+    task: &Task,
+) -> Result<(), Failure> {
+    let new = task.job(kind, format_args!("after {}", job.id))?;
+    job_queue::add(db, &job.queue, &[new]).await?;
     Ok(())
 }
 
@@ -550,21 +666,24 @@ async fn save(
 }
 
 /// Saves what a review says. The first one adds a second one. The second one saves the verdicts on which the two agree, and adds a
-/// `decide` task for the other reports. The answer of an old task adds no task: the review of the newer one does this work.
+/// `decide` task for the other reports. `false`: a newer review has the same reports, so this answer stays only in its job.
 async fn reviewed(
     db: &mut PgConnection,
-    repository: &str,
-    kind: Kind,
+    job: &Job,
     task: Task,
     outcomes: &[Outcome],
-    is_old: bool,
-) -> Result<(), Failure> {
-    if kind == Kind::Review && task.before.is_empty() {
-        if !is_old {
-            let second = Task { before: vec![outcomes.to_vec()], ..task }.job(Kind::Review)?;
-            job_queue::add(db, repository, &[second]).await?;
+) -> Result<bool, Failure> {
+    let pair = json!({ "rule": task.check.rule, "package": task.check.package });
+    for newer in job_queue::after(db, &job.queue, job.id, Kind::Review.name(), &pair).await? {
+        if Task::of(&newer)?.reports.iter().any(|report| task.reports.contains(report)) {
+            return Ok(false);
         }
-        return Ok(());
+    }
+    let kind = Kind::of(&job.name)?;
+    if kind == Kind::Review && task.before.is_empty() {
+        let second = Task { before: vec![outcomes.to_vec()], model: None, ..task };
+        add_after(db, job, Kind::Review, &second).await?;
+        return Ok(true);
     }
     let first = if kind == Kind::Review { task.before.first() } else { None };
     let (mut reports, mut one, mut two) = (vec![], vec![], vec![]);
@@ -578,11 +697,11 @@ async fn reviewed(
             _ => review(db, *report, &task.check.rule_hash, outcome).await?,
         }
     }
-    if !is_old && !reports.is_empty() {
-        let decide = Task { reports, before: vec![one, two], ..task }.job(Kind::Decide)?;
-        job_queue::add(db, repository, &[decide]).await?;
+    if !reports.is_empty() {
+        let decide = Task { reports, before: vec![one, two], model: None, ..task };
+        add_after(db, job, Kind::Decide, &decide).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Saves the verdict on a report. `rule_hash` is the text of the rule that the review read.
@@ -598,7 +717,7 @@ async fn review(
         Outcome::Closed(why) => ("closed", why),
     };
     sqlx::query!(
-        "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now() WHERE id = $1",
+        "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now(), found_again = false WHERE id = $1",
         report,
         state,
         why,
@@ -636,7 +755,7 @@ pub async fn checked(
     Ok((reports, waiting))
 }
 
-/// Gives a task back, for another AI.
+/// Gives a task back, for another AI. A look ends, and its check still needs one.
 pub async fn fail(
     database: &PgPool,
     ticket: &str,
@@ -648,7 +767,16 @@ pub async fn fail(
 
 /// Puts the task `number` of a cancelled agent back in the queue. `false`: no AI has it now.
 pub async fn release(database: &PgPool, repository: &str, number: i64) -> Result<bool, Failure> {
-    Ok(job_queue::release(&mut *database.acquire().await?, repository, number).await?)
+    let mut change = database.begin().await?;
+    let freed = job_queue::release(&mut change, repository, number).await?;
+    if let Some(job) = &freed
+        && job.name == Kind::Suspect.name()
+    {
+        // It was for one model. Its check still needs a look, so the next model that asks gets a new job.
+        job_queue::remove(&mut change, &[job.id]).await?;
+    }
+    change.commit().await?;
+    Ok(freed.is_some())
 }
 
 /// Checks the form of an answer. `asked` is the number of reports of a review task, and 0 for a suspect task.

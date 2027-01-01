@@ -15,9 +15,10 @@ The AI that gets your message knows nothing of this conversation, and does not c
 1. **The goal and its end**: which tasks, of which repository, and when to stop.
 2. **One new subagent for each task.** The first AI only starts subagents: it takes no task and reads no code. If it does the tasks itself, they all fill one context.
 3. **The largest number at the same time.** It is three when the owner says no number.
-4. **What a subagent answers:** the line that `done` or `take` gives for it. It says how many tasks still wait, and only this says that the queue is empty. The result is in the queue.
+4. **What a subagent answers:** the line that `done` or `take` gives for it. It says what is left, and only this says that the queue is empty. The result is in the queue.
+5. **The model.** `take` needs the exact name of the model that does the task. A subagent writes its own model, and not that of the first AI. Two different models look at each check, so an AI of one model can end with checks that are left: another model must do them.
 
-> Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task), does it, calls `done`, and answers you with the line that `done` or `take` gives. You take no task and read no code.
+> Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task, with the exact name of the model that the subagent runs on), does it, calls `done`, and answers you with the line that `done` or `take` gives. When that line says that the rest needs another model, stop and tell me. You take no task and read no code.
 
 After some minutes, look at the session: are there subagents, and does the context of the first AI stay small? If not, correct it with one message.
 
@@ -31,14 +32,14 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 
 | The bad idea | What we do |
 | --- | --- |
-| The table of the queue has columns for rules, packages or kinds of tasks. | `job-queue` is like BullMQ: a name, a key and JSON. What a task means is in `repolice-server`, which is built on it. |
+| The table of the queue has columns for rules, packages, models or kinds of tasks. | `job-queue` is like BullMQ: a name, a key and JSON. What a task means is in `repolice-server`, which is built on it. The checks are a table of `repolice-server`, and `take` makes a `suspect` job from it ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | The server of repolice reads git, now or later. | `repolice push` finds the checks on a computer. Later, a job of the queue does it, in the worker next to the server (#5, [ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | A second way to do a thing that we have, such as a sign-in only for the command. | Use what is there: an AI that has MCP gets a URL for the command. |
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
 | The server of repolice does tasks itself, for example with model calls. | A worker does them: an agent with `take` and `done`, or the worker next to the server ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
-| Different kinds of jobs or workers in the queue, a timer, a container for one kind of work, or a sign-in for our own worker. | There are jobs and `dequeue`, as in BullMQ. New work is a new name and a handler ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
+| Different kinds of jobs or workers in the queue, a timer, a container for one kind of work, or a sign-in for our own worker. | There are jobs and one `take`. New work is a new name and a handler ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | Our worker uses an agent framework, or our own copies of `rg`, `grep` and `sed`. Or speed is the measure of its shell. | The real programs run on WASI, one core for each task, and the right output is the measure ([ADR 4](docs/adr/4-the-shell-of-the-worker.md)). |
 | repolice corrects code, opens pull requests, writes GitHub issues, or has a way to close a report directly. | It ends at a list of checked reports, and only a new investigation closes one, or a push in which its package or its rule is gone. To close one and not correct it, write a judgement in the package ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). |
 | Call a right report trivial or noise because no user meets a bug, or measure a rule by its number of reports. | The goal in the rule says what real work is. A good rule gives few reports after the code is corrected: it then keeps the code good. |

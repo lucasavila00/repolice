@@ -4,18 +4,21 @@ use std::time::Duration;
 use job_queue::view::{Filter, JobView, State, counts, ended, jobs, kinds, speed};
 use job_queue::*;
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 const HOUR: Duration = Duration::from_secs(3600);
 
 fn job(name: &str, key: &str, priority: i32) -> NewJob {
     let data = json!({ "of": key });
-    NewJob { name: name.into(), key: key.into(), group: name.into(), priority, data }
+    let (name, group) = (name.to_owned(), name.to_owned());
+    NewJob { name, key: key.into(), group, priority, most_attempts: 3, data }
 }
 
 /// The data of the next job, and its token.
 async fn next(db: &PgPool, name: Option<&str>, lock: Duration) -> Option<(String, String)> {
-    let job = take(&mut db.acquire().await.unwrap(), "q", name, "ana", lock).await.unwrap()?;
+    let names = name.map_or(vec!["mail", "call"], |name| vec![name]);
+    let db = &mut db.acquire().await.unwrap();
+    let job = take(db, "q", &names, "ana", lock, no_source).await.unwrap()?;
     Some((job.data["of"].as_str().unwrap().to_owned(), job.lock_token.unwrap()))
 }
 
@@ -32,7 +35,7 @@ async fn a_job_is_added_one_time_and_ends_one_time(pool: PgPool) {
     let new = [job("mail", "a", 0), job("mail", "b", 0), job("mail", "b", 0), job("call", "c", 1)];
     assert_eq!(add(db, "q", &new).await.unwrap(), 3);
     assert_eq!(add(db, "q", &new).await.unwrap(), 0);
-    assert!(take(db, "other", None, "ana", HOUR).await.unwrap().is_none());
+    assert!(take(db, "other", &["mail"], "ana", HOUR, no_source).await.unwrap().is_none());
 
     assert_eq!(next(&pool, Some("mail"), HOUR).await.unwrap().0, "a");
     let (of, token) = next(&pool, None, HOUR).await.unwrap();
@@ -88,18 +91,18 @@ async fn the_job_of_a_cancelled_worker_comes_back_with_no_failure(pool: PgPool) 
     let db = &mut pool.acquire().await.unwrap();
     add(db, "q", &[job("mail", "a", 0)]).await.unwrap();
     let id = all(&pool).await.remove(0).id;
-    assert!(!release(db, "q", id).await.unwrap());
-    for _ in 0..MOST_FAILURES {
+    assert!(release(db, "q", id).await.unwrap().is_none());
+    for _ in 0..3 {
         let (_, cancelled) = next(&pool, None, HOUR).await.unwrap();
-        assert!(!release(db, "other", id).await.unwrap());
-        assert!(release(db, "q", id).await.unwrap());
+        assert!(release(db, "other", id).await.unwrap().is_none());
+        assert!(release(db, "q", id).await.unwrap().is_some());
         assert!(!complete(db, &cancelled, &json!(1)).await.unwrap());
     }
     let (_, token) = next(&pool, None, HOUR).await.unwrap();
     assert!(fail(db, &token, "no network").await.unwrap());
     let (_, token) = next(&pool, None, HOUR).await.unwrap();
     assert!(complete(db, &token, &json!(1)).await.unwrap());
-    assert!(!release(db, "q", id).await.unwrap());
+    assert!(release(db, "q", id).await.unwrap().is_none());
 }
 
 #[sqlx::test(migrations = false)]
@@ -121,25 +124,13 @@ async fn a_group_can_stop_and_a_waiting_job_can_go(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_new_job_takes_the_place_of_one_that_waits(pool: PgPool) {
+async fn jobs_are_found_by_a_part_of_their_data(pool: PgPool) {
     migrate(&pool).await.unwrap();
     let db = &mut pool.acquire().await.unwrap();
     add(db, "q", &[job("mail", "a", 0), job("mail", "b", 0), job("mail", "c", 0)]).await.unwrap();
     let ids: Vec<_> = open(db, "q", "mail").await.unwrap().iter().map(|job| job.id).collect();
-    assert!(replace(db, "q", ids[0], &job("mail", "a2", 0)).await.unwrap());
-    // The queue has the key, or the job is of another queue.
-    assert!(!replace(db, "q", ids[0], &job("mail", "b", 0)).await.unwrap());
-    assert!(!replace(db, "other", ids[0], &job("mail", "x", 0)).await.unwrap());
-    // The lock of the first worker ended, and its job is another one now.
-    let (of, lost) = next(&pool, None, Duration::ZERO).await.unwrap();
-    assert_eq!(of, "a2");
-    assert!(replace(db, "q", ids[0], &job("mail", "a3", 0)).await.unwrap());
-    assert!(!complete(db, &lost, &json!(1)).await.unwrap());
-    let (of, token) = next(&pool, None, HOUR).await.unwrap();
-    assert_eq!(of, "a3");
-    assert!(!replace(db, "q", ids[0], &job("mail", "a4", 0)).await.unwrap());
+    let (_, token) = next(&pool, None, HOUR).await.unwrap();
     complete(db, &token, &json!(1)).await.unwrap();
-    assert!(!replace(db, "q", ids[0], &job("mail", "a4", 0)).await.unwrap());
 
     let newer = after(db, "q", ids[0], "mail", &json!({ "of": "c" })).await.unwrap();
     assert_eq!(newer.iter().map(|job| job.id).collect::<Vec<_>>(), [ids[2]]);
@@ -156,6 +147,56 @@ async fn a_new_job_takes_the_place_of_one_that_waits(pool: PgPool) {
     assert_eq!(ended.iter().map(|job| job.id).collect::<Vec<_>>(), [ids[1]]);
 }
 
+/// Asks with a source that gives the job `key`, which a worker can take one time: the data of the job, and if the source was asked.
+async fn ask(pool: &PgPool, key: &str, lock: Duration) -> (Option<String>, bool) {
+    let mut is_asked = false;
+    let source = async |_: &mut PgConnection| {
+        is_asked = true;
+        Ok::<_, sqlx::Error>(Some(NewJob { most_attempts: 1, ..job("search", key, 0) }))
+    };
+    let db = &mut pool.acquire().await.unwrap();
+    let job = take(db, "q", &["mail", "search"], "ana", lock, source).await.unwrap();
+    (job.map(|job| job.data["of"].as_str().unwrap().to_owned()), is_asked)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_source_makes_a_job_when_none_waits(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    add(db, "q", &[job("mail", "a", 0)]).await.unwrap();
+    assert_eq!(ask(&pool, "x", HOUR).await, (Some("a".to_owned()), false));
+    assert_eq!(ask(&pool, "x", HOUR).await, (Some("x".to_owned()), true));
+    // The queue had this key, and no other worker gets the job.
+    assert_eq!(ask(&pool, "x", HOUR).await, (None, true));
+    assert!(next(&pool, Some("search"), HOUR).await.is_none());
+    let made = all(&pool).await.into_iter().find(|job| job.key == "x").unwrap();
+    assert_eq!((made.state, made.attempts, &*made.locked_by.unwrap()), (State::Active, 1, "ana"));
+
+    pause(db, "q", "search").await.unwrap();
+    assert_eq!(ask(&pool, "y", HOUR).await.0, None);
+    resume(db, "q", "search").await.unwrap();
+    pause_queue(db, "q").await.unwrap();
+    assert_eq!(ask(&pool, "y", HOUR).await, (None, false));
+    resume_queue(db, "q").await.unwrap();
+    assert_eq!(ask(&pool, "y", HOUR).await, (Some("y".to_owned()), true));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_job_ends_with_its_last_lock(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    add(db, "q", &[NewJob { most_attempts: 1, ..job("mail", "a", 0) }]).await.unwrap();
+    let (_, lost) = next(&pool, None, Duration::ZERO).await.unwrap();
+    // A page knows it before the next `take`.
+    let seen = all(&pool).await.remove(0);
+    assert!(seen.state == State::Failed && seen.finished_at.is_some() && seen.error.is_none());
+    assert!(next(&pool, None, HOUR).await.is_none());
+    let seen = all(&pool).await.remove(0);
+    assert!(seen.state == State::Failed && seen.error.is_some());
+    assert!(!complete(db, &lost, &json!(1)).await.unwrap());
+    assert!(open(db, "q", "mail").await.unwrap().is_empty());
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_page_sees_the_state_of_each_job_and_how_fast_they_end(pool: PgPool) {
     migrate(&pool).await.unwrap();
@@ -166,7 +207,7 @@ async fn a_page_sees_the_state_of_each_job_and_how_fast_they_end(pool: PgPool) {
     pause(db, "other", "call").await.unwrap();
     let (_, done) = next(&pool, None, HOUR).await.unwrap();
     complete(db, &done, &json!({ "sent": "Zoe" })).await.unwrap();
-    for _ in 0..MOST_FAILURES {
+    for _ in 0..3 {
         let (of, token) = next(&pool, None, HOUR).await.unwrap();
         assert_eq!(of, "b");
         fail(db, &token, "no network").await.unwrap();
@@ -217,7 +258,7 @@ async fn a_queue_can_stop_and_its_worker_can_end_its_job(pool: PgPool) {
     assert!(complete(db, &token, &json!(1)).await.unwrap());
     add(db, "q", &[job("mail", "e", 0)]).await.unwrap();
     assert!(next(&pool, None, HOUR).await.is_none());
-    assert!(take(db, "other", None, "ana", HOUR).await.unwrap().is_some());
+    assert!(take(db, "other", &["mail"], "ana", HOUR, no_source).await.unwrap().is_some());
 
     // The pause of the group stays.
     resume_queue(db, "q").await.unwrap();

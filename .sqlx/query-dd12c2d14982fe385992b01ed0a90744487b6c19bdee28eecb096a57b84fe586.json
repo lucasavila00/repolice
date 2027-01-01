@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT queue AS \"name!\", EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = jobs.queue) AS \"is_paused!\"\n             FROM (SELECT queue FROM jobs WHERE $1::TEXT IS NULL UNION SELECT $1 WHERE $1 IS NOT NULL) AS jobs ORDER BY queue",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_paused!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "dd12c2d14982fe385992b01ed0a90744487b6c19bdee28eecb096a57b84fe586"
+}

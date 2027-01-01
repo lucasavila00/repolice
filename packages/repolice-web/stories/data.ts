@@ -52,7 +52,7 @@ export const BOARD: Board = {
   jobNames: ["decide", "review", "suspect"],
   counts: [
     { state: "active", count: 3 },
-    { state: "waiting", count: 84 },
+    { state: "waiting", count: 9 },
     { state: "completed", count: 15 },
   ],
   speed: { perSecond: 0.028, medianSeconds: 71, slowSeconds: 190, oldestWaitingSeconds: 1240 },
@@ -66,9 +66,9 @@ export const BOARD: Board = {
   jobs: Array.from({ length: 12 }, (_, index) => ({
     id: 20 + index,
     queue: "lucasavila00/aula",
-    name: "suspect",
+    name: index < 3 ? "suspect" : "review",
     state: index < 3 ? "active" : "waiting",
-    data: `commit: 883d7ebc13…, package: crates/aula-${String(index)}, package_hash: ea3f39ef11…, rule: the-role-decides`,
+    data: `commit: 883d7ebc13…, ${index < 3 ? "model: deepseek-v4.1-flash-1214, " : ""}package: crates/aula-${String(index)}, package_hash: ea3f39ef11…, rule: the-role-decides`,
     error: null,
     worker: index < 3 ? "ana@example.com" : null,
     attempts: index < 3 ? 1 : 0,

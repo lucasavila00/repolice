@@ -216,7 +216,10 @@ name: string,
  */
 isPaused: boolean, };
 
-export type QueueProps = { email: string, repositories: ReadonlyArray<string>, board: Board, look: Look, };
+/**
+ * `need_look`: the checks that still need a look. No job waits for them.
+ */
+export type QueueProps = { email: string, repositories: ReadonlyArray<string>, needLook: number, board: Board, look: Look, };
 
 export type ReportProps = { email: string, repositories: ReadonlyArray<string>, report: Finding, };
 
@@ -235,6 +238,10 @@ export type Repository = { name: string,
  * If a person stopped its queue.
  */
 isPaused: boolean, 
+/**
+ * The checks that still need a look. Each look is a task that an AI gets when it asks.
+ */
+needLook: number, 
 /**
  * The tasks that have no end.
  */

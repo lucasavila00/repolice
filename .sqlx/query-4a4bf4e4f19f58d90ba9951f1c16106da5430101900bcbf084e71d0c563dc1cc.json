@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET commit = $2 WHERE repository = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a4bf4e4f19f58d90ba9951f1c16106da5430101900bcbf084e71d0c563dc1cc"
+}

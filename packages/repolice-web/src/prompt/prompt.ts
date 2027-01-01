@@ -4,8 +4,12 @@
 export type Work = "push" | "suspect" | "review" | "decide" | "reports";
 
 export const WORKS: readonly { readonly work: Work; readonly name: string; readonly about: string }[] = [
-  { work: "push", name: "1. Add the checks", about: "Adds a task for each rule and package that changed." },
-  { work: "suspect", name: "2. Find", about: "Finds the places that can break a rule. A cheap model is enough." },
+  { work: "push", name: "1. Add the checks", about: "Sends each rule and package. Those that changed need a look." },
+  {
+    work: "suspect",
+    name: "2. Find",
+    about: "Finds the places that can break a rule. Each check needs two different models. Cheap ones are enough.",
+  },
   { work: "review", name: "3. Review", about: "Says which reports are right, two times. A cheap model is enough." },
   { work: "decide", name: "4. Decide", about: "Ends what the two reviews do not agree on. Use a strong model." },
   { work: "reports", name: "5. Read the result", about: "Shows you the checked reports." },
@@ -37,9 +41,9 @@ function tasks(kind: "suspect" | "review" | "decide"): readonly Part[] {
     "Do each task in its own new subagent, at most ",
     at("most"),
     " at the same time.\n\n",
-    `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}), reads the code in `,
+    `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}, and as model the exact name of the model that the subagent runs on, with its version, and not yours), reads the code in `,
     at("folder"),
-    ", changes no file, calls done, and answers you with the line that done or take gives for it. That line says how many tasks still wait: only this tells you that the queue is empty.\n\n",
+    ", changes no file, calls done, and answers you with the line that done or take gives for it. That line says what is left: only this tells you that the queue is empty. When it says that the rest needs another model, stop and tell me.\n\n",
     `You take no task and read no code. Do no tasks of another kind. Commit nothing and open no pull request: the result is in the queue.`,
   ];
 }
@@ -51,7 +55,7 @@ export const PROMPTS: Readonly<Record<Work, readonly Part[]>> = {
     " to repolice. In ",
     at("folder"),
     ", go to the newest commit of the main branch. If it has changes with no commit, stop and tell me. ",
-    "Then call push of the MCP server repolice, run the command that it gives, and tell me how many tasks are new. Do no task.",
+    "Then call push of the MCP server repolice, run the command that it gives, and tell me what it says. Do no task.",
   ],
   suspect: tasks("suspect"),
   review: tasks("review"),
