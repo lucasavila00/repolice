@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE finished_at > now() - INTERVAL '15 minutes') AS \"recent!\",\n               LEAST(900, EXTRACT(EPOCH FROM now() - min(COALESCE(taken_at, finished_at))\n                 FILTER (WHERE finished_at > now() - INTERVAL '15 minutes')))::FLOAT8 AS recent_seconds,\n               percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM finished_at - taken_at)::FLOAT8)\n                 FILTER (WHERE result IS NOT NULL AND finished_at > now() - INTERVAL '1 day') AS median_seconds,\n               percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM finished_at - taken_at)::FLOAT8)\n                 FILTER (WHERE result IS NOT NULL AND finished_at > now() - INTERVAL '1 day') AS slow_seconds,\n               EXTRACT(EPOCH FROM now() - min(added_at) FILTER (WHERE job_state(jobs) = 'waiting'))::FLOAT8 AS oldest_waiting_seconds\n             FROM jobs WHERE job_matches(jobs, $1, $2, $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "recent_seconds",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "median_seconds",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "slow_seconds",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "oldest_waiting_seconds",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4f5dbbed1cebb4bca0270ef52283ccf69a8bfc262db9c51eca018964fc10fd8b"
+}

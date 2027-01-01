@@ -1,0 +1,23 @@
+[package]
+name = "job-queue-board"
+description = "The page of job-queue: the jobs in parts, their numbers, their speed and their JSON."
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+job-queue = { path = "../job-queue" }
+maud = "0.28"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+url = "2"
+
+[dev-dependencies]
+job-queue = { path = "../job-queue" }
+sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate"] }
+
+[lints]
+workspace = true

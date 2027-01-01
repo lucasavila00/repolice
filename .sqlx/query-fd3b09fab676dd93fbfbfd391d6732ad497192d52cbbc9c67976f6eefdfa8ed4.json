@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, locked_by, locked_until, finished_at, result, error\n             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL\n               AND (locked_until IS NULL OR locked_until <= now()) ORDER BY id",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token\n             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL\n               AND (locked_until IS NULL OR locked_until <= now()) ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -68,61 +68,6 @@
             "name": "lock_token"
           }
         }
-      },
-      {
-        "ordinal": 6,
-        "name": "locked_by",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "locked_by"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
-        "name": "locked_until",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "locked_until"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "finished_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "finished_at"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
-        "name": "result",
-        "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "result"
-          }
-        }
-      },
-      {
-        "ordinal": 10,
-        "name": "error",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "error"
-          }
-        }
       }
     ],
     "parameters": {
@@ -137,13 +82,8 @@
       false,
       false,
       false,
-      true,
-      true,
-      true,
-      true,
-      true,
       true
     ]
   },
-  "hash": "9ea2837fd7532d682b2462846ae3f48d7cd7bab03d31edb39d63ac1e213ece62"
+  "hash": "fd3b09fab676dd93fbfbfd391d6732ad497192d52cbbc9c67976f6eefdfa8ed4"
 }

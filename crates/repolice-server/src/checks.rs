@@ -118,14 +118,6 @@ pub struct Taken {
     pub places: Vec<Place>,
 }
 
-/// A task, for the page.
-pub struct Row {
-    pub job: Job,
-    pub task: Task,
-    /// Of a complete task.
-    pub answer: Option<Answer>,
-}
-
 /// Adds a suspect task for each check that the queue never had: the number of new ones. It takes the place of a task that waits
 /// for the same rule and package with older hashes.
 pub async fn push(
@@ -324,14 +316,4 @@ fn check(asked: usize, answer: &Answer) -> Result<(), String> {
         }
         (_, Answer::Places(_)) => Err("A review task needs `outcomes`.".to_owned()),
     }
-}
-
-/// The newest tasks, for the page: those with no end first.
-pub async fn newest(database: &PgPool) -> Result<Vec<Row>, Failure> {
-    let jobs = job_queue::newest(&mut *database.acquire().await?, 200).await?;
-    let row = |job: Job| {
-        let answer = job.result.clone().map(serde_json::from_value).transpose()?;
-        Ok(Row { task: Task::of(&job)?, answer, job })
-    };
-    jobs.into_iter().map(row).collect()
 }

@@ -28,8 +28,13 @@ use crate::sign_in::Person;
 pub type Service = StreamableHttpService<Tools, NeverSessionManager>;
 
 const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text. This is its queue. \
-    To do work: call take with the repository of the person (<owner>/<name> on GitHub), do what its answer says, and send the \
-    result with done. Then call take again, until the person has what they asked for or the queue is empty. \
+    To do one task: call take with the repository of the person (<owner>/<name> on GitHub), do what its answer says, and send \
+    the result with done. \
+    To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
+    more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
+    repolice, do it, send the result with done, and answer in one line. You call no take and read no code yourself. Start the \
+    next subagent when one ends, until the person has what they asked for or the queue is empty. Run at most three at the same \
+    time, or the number that the person says. With no subagents, do one task and stop. \
     To fill the queue: call push, and run the command that it gives.";
 
 const INSTALL: &str =

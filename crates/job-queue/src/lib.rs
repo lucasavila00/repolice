@@ -17,13 +17,14 @@
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
 //! | `waiting`, `remove` | They list the jobs that no worker has, and delete them |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
-//! | `newest` | It lists the jobs, for a page |
+//! | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
 //!
 //! Each function takes a connection, so an app can use more than one in its own transaction.
 
+pub mod view;
+
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{PgConnection, PgPool};
@@ -60,16 +61,6 @@ pub struct Job {
     pub data: Value,
     /// The key of `locked`, `complete` and `fail`.
     pub lock_token: Option<String>,
-    /// The worker that took it last.
-    pub locked_by: Option<String>,
-    /// The end of the lock.
-    pub locked_until: Option<DateTime<Utc>>,
-    /// When it ended.
-    pub finished_at: Option<DateTime<Utc>>,
-    /// The result of a complete job.
-    pub result: Option<Value>,
-    /// Why the last attempt failed.
-    pub error: Option<String>,
 }
 
 /// Makes the tables. They have a list of migrations of their own, so the app can have its own list too.
@@ -108,7 +99,7 @@ pub async fn take(
 ) -> sqlx::Result<Option<Job>> {
     sqlx::query_as!(
         Job,
-        r#"UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1,
+        r#"UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),
                locked_until = now() + make_interval(secs => $3)
              WHERE id = (
                SELECT id FROM jobs AS job
@@ -118,7 +109,7 @@ pub async fn take(
                      SELECT FROM paused_groups AS paused
                        WHERE paused.queue = job.queue AND paused."group" = job."group")
                  ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-             RETURNING id, queue, name, "group", data, lock_token, locked_by, locked_until, finished_at, result, error"#,
+             RETURNING id, queue, name, "group", data, lock_token"#,
         token()?,
         worker,
         lock.as_secs_f64(),
@@ -133,7 +124,7 @@ pub async fn take(
 pub async fn locked(db: &mut PgConnection, token: &str) -> sqlx::Result<Option<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, locked_by, locked_until, finished_at, result, error
+        r#"SELECT id, queue, name, "group", data, lock_token
              FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE"#,
         token,
     )
@@ -169,7 +160,7 @@ pub async fn fail(db: &mut PgConnection, token: &str, error: &str) -> sqlx::Resu
 pub async fn waiting(db: &mut PgConnection, queue: &str, name: &str) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, locked_by, locked_until, finished_at, result, error
+        r#"SELECT id, queue, name, "group", data, lock_token
              FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL
                AND (locked_until IS NULL OR locked_until <= now()) ORDER BY id"#,
         queue,
@@ -207,18 +198,6 @@ pub async fn resume(db: &mut PgConnection, queue: &str, group: &str) -> sqlx::Re
         .execute(db)
         .await?;
     Ok(())
-}
-
-/// At most `most` jobs of all the queues: the open ones first, then those that ended last.
-pub async fn newest(db: &mut PgConnection, most: i64) -> sqlx::Result<Vec<Job>> {
-    sqlx::query_as!(
-        Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, locked_by, locked_until, finished_at, result, error
-             FROM jobs ORDER BY finished_at DESC NULLS FIRST, locked_until DESC NULLS LAST, priority DESC, id LIMIT $1"#,
-        most,
-    )
-    .fetch_all(db)
-    .await
 }
 
 /// 32 random bytes in hexadecimal.

@@ -51,3 +51,5 @@ jobs:
         working-directory: crates/repolice-server
       - run: cargo rdme --check
         working-directory: crates/job-queue
+      - run: cargo rdme --check
+        working-directory: crates/job-queue-board

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1,\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = COALESCE($5, name) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token, locked_by, locked_until, finished_at, result, error",
+  "query": "SELECT id, queue, name, key, \"group\", priority, job_state(jobs) AS \"state!\", data, result, error, attempts,\n               locked_by, locked_until, added_at, taken_at, finished_at\n             FROM jobs WHERE job_matches(jobs, $1, $2, $3) AND ($4::TEXT IS NULL OR job_state(jobs) = $4)\n             ORDER BY finished_at DESC NULLS FIRST, COALESCE(locked_until > now(), false) DESC, priority DESC, id\n             OFFSET $5 LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "group",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,24 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
+        "name": "priority",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
         "name": "data",
         "type_info": "Jsonb",
         "origin": {
@@ -59,51 +87,7 @@
         }
       },
       {
-        "ordinal": 5,
-        "name": "lock_token",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "lock_token"
-          }
-        }
-      },
-      {
-        "ordinal": 6,
-        "name": "locked_by",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "locked_by"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
-        "name": "locked_until",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "locked_until"
-          }
-        }
-      },
-      {
         "ordinal": 8,
-        "name": "finished_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "finished_at"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
         "name": "result",
         "type_info": "Jsonb",
         "origin": {
@@ -114,7 +98,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "error",
         "type_info": "Text",
         "origin": {
@@ -123,15 +107,82 @@
             "name": "error"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "locked_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "locked_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "locked_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "locked_until"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "added_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "added_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "taken_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "taken_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "finished_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Text",
         "Text",
-        "Float8",
         "Text",
-        "Text"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -140,13 +191,18 @@
       false,
       false,
       false,
+      false,
+      null,
+      false,
       true,
       true,
+      false,
       true,
       true,
+      false,
       true,
       true
     ]
   },
-  "hash": "d0e83912c365504766254bb3faea38f08f9dff08e8865f0360eac787e0ed2ace"
+  "hash": "f57144f9298078614c9865e9766cf4b95e61344e3a5f91efd7e40b21e05f6f88"
 }

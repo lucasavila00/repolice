@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, locked_by, locked_until, finished_at, result, error\n             FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE",
+  "query": "SELECT id, queue, name, key, \"group\", priority, job_state(jobs) AS \"state!\", data, result, error, attempts,\n               locked_by, locked_until, added_at, taken_at, finished_at\n             FROM jobs WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "group",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,24 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
+        "name": "priority",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
         "name": "data",
         "type_info": "Jsonb",
         "origin": {
@@ -59,51 +87,7 @@
         }
       },
       {
-        "ordinal": 5,
-        "name": "lock_token",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "lock_token"
-          }
-        }
-      },
-      {
-        "ordinal": 6,
-        "name": "locked_by",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "locked_by"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
-        "name": "locked_until",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "locked_until"
-          }
-        }
-      },
-      {
         "ordinal": 8,
-        "name": "finished_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "finished_at"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
         "name": "result",
         "type_info": "Jsonb",
         "origin": {
@@ -114,7 +98,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "error",
         "type_info": "Text",
         "origin": {
@@ -123,11 +107,77 @@
             "name": "error"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "locked_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "locked_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "locked_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "locked_until"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "added_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "added_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "taken_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "taken_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "finished_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
@@ -136,13 +186,18 @@
       false,
       false,
       false,
+      false,
+      null,
+      false,
       true,
       true,
+      false,
       true,
       true,
+      false,
       true,
       true
     ]
   },
-  "hash": "f8e01967770f63bf25f8b9b01effd81aee94c028a728816af3d746924de8094e"
+  "hash": "49553cbcf02f282816acb9d81a86b27f2b6ee7829e80ec3a5bf04fab42662374"
 }

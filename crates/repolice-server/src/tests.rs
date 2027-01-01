@@ -6,7 +6,7 @@ use repolice_core::{Check, Checks};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
-use crate::checks::{self, Answer, Kind, Outcome, Place, Taken, done, fail, newest, take};
+use crate::checks::{self, Answer, Kind, Outcome, Place, Taken, done, fail, take};
 use crate::config::{Config, Origin};
 use crate::push::{self, Key};
 use crate::sealed::{Use, seal_value};
@@ -112,7 +112,6 @@ async fn a_place_goes_from_the_check_to_its_pull_request(database: PgPool) {
     answer(&database, &review, Answer::Outcomes(both)).await.unwrap();
 
     assert!(next(&database, None).await.is_none());
-    assert!(newest(&database).await.unwrap().iter().all(|row| row.job.finished_at.is_some()));
 }
 
 #[sqlx::test]
@@ -210,10 +209,12 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
         let about = "https://app.test/.well-known/oauth-protected-resource/mcp";
         assert!(challenge.contains(about), "{challenge}");
     }
-    let home = send(Request::get("/").body(Body::empty()).unwrap()).await;
-    let home = to_bytes(home.into_body(), usize::MAX).await.unwrap();
-    let home = str::from_utf8(&home).unwrap();
-    assert!(home.contains("Sign in") && !home.contains("crates/list"), "{home}");
+    for path in ["/", "/jobs/1", "/connect"] {
+        let page = send(Request::get(path).body(Body::empty()).unwrap()).await;
+        let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
+        let page = str::from_utf8(&page).unwrap();
+        assert!(page.contains("Sign in") && !page.contains("crates/list"), "{page}");
+    }
 }
 
 #[sqlx::test]

@@ -1,6 +1,7 @@
 //! Stories of the queue, each in a new database.
 use std::time::Duration;
 
+use job_queue::view::{Filter, JobView, State, counts, ended, jobs, kinds, speed};
 use job_queue::*;
 use serde_json::json;
 use sqlx::PgPool;
@@ -18,14 +19,19 @@ async fn next(db: &PgPool, name: Option<&str>, lock: Duration) -> Option<(String
     Some((job.data["of"].as_str().unwrap().to_owned(), job.lock_token.unwrap()))
 }
 
+/// Each job, as a page shows it.
+async fn all(pool: &PgPool) -> Vec<JobView> {
+    jobs(&mut pool.acquire().await.unwrap(), &Filter::default(), None, 0, 99).await.unwrap()
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_job_is_added_one_time_and_ends_one_time(pool: PgPool) {
     migrate(&pool).await.unwrap();
     migrate(&pool).await.unwrap();
     let db = &mut pool.acquire().await.unwrap();
-    let jobs = [job("mail", "a", 0), job("mail", "b", 0), job("mail", "b", 0), job("call", "c", 1)];
-    assert_eq!(add(db, "q", &jobs).await.unwrap(), 3);
-    assert_eq!(add(db, "q", &jobs).await.unwrap(), 0);
+    let new = [job("mail", "a", 0), job("mail", "b", 0), job("mail", "b", 0), job("call", "c", 1)];
+    assert_eq!(add(db, "q", &new).await.unwrap(), 3);
+    assert_eq!(add(db, "q", &new).await.unwrap(), 0);
     assert!(take(db, "other", None, "ana", HOUR).await.unwrap().is_none());
 
     assert_eq!(next(&pool, Some("mail"), HOUR).await.unwrap().0, "a");
@@ -36,15 +42,15 @@ async fn a_job_is_added_one_time_and_ends_one_time(pool: PgPool) {
     assert!(!complete(db, &token, &json!([2])).await.unwrap());
     assert!(!fail(db, &token, "late").await.unwrap());
     assert!(locked(db, &token).await.unwrap().is_none());
-    assert_eq!(add(db, "q", &jobs).await.unwrap(), 0);
-    assert_eq!(newest(db, 9).await.unwrap().last().unwrap().result, Some(json!([1])));
+    assert_eq!(add(db, "q", &new).await.unwrap(), 0);
+    assert_eq!(all(&pool).await.last().unwrap().result, Some(json!([1])));
 }
 
 #[sqlx::test(migrations = false)]
 async fn two_workers_never_have_the_same_job(pool: PgPool) {
     migrate(&pool).await.unwrap();
-    let jobs: Vec<_> = (0..20).map(|n| job("mail", &n.to_string(), 0)).collect();
-    add(&mut pool.acquire().await.unwrap(), "q", &jobs).await.unwrap();
+    let new: Vec<_> = (0..20).map(|n| job("mail", &n.to_string(), 0)).collect();
+    add(&mut pool.acquire().await.unwrap(), "q", &new).await.unwrap();
     let takes = (0..25).map(|_| {
         let pool = pool.clone();
         tokio::spawn(async move { next(&pool, None, HOUR).await })
@@ -71,7 +77,7 @@ async fn a_job_comes_back_after_its_lock_and_after_a_failure(pool: PgPool) {
     let (_, third) = next(&pool, None, HOUR).await.unwrap();
     assert!(fail(db, &third, "no network").await.unwrap());
     assert!(next(&pool, None, HOUR).await.is_none());
-    let job = newest(db, 9).await.unwrap().remove(0);
+    let job = all(&pool).await.remove(0);
     assert!(job.finished_at.is_some() && job.result.is_none());
     assert_eq!(job.error.as_deref(), Some("no network"));
 }
@@ -88,8 +94,55 @@ async fn a_group_can_stop_and_a_waiting_job_can_go(pool: PgPool) {
 
     let waiting = waiting(db, "q", "mail").await.unwrap();
     assert_eq!(waiting.iter().map(|job| &job.data["of"]).collect::<Vec<_>>(), ["b"]);
-    let all: Vec<_> = newest(db, 9).await.unwrap().iter().map(|job| job.id).collect();
+    let ids: Vec<_> = all(&pool).await.iter().map(|job| job.id).collect();
     // The job that a worker has stays.
-    assert_eq!(remove(db, &all).await.unwrap(), 1);
+    assert_eq!(remove(db, &ids).await.unwrap(), 1);
     assert_eq!(add(db, "q", &[job("mail", "b", 0)]).await.unwrap(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_sees_the_state_of_each_job_and_how_fast_they_end(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    let new: Vec<_> = ["a", "b", "c", "d", "e"].map(|key| job("mail", key, 0)).into();
+    add(db, "q", &new).await.unwrap();
+    add(db, "other", &[job("call", "a_b", 0)]).await.unwrap();
+    pause(db, "other", "call").await.unwrap();
+    let (_, done) = next(&pool, None, HOUR).await.unwrap();
+    complete(db, &done, &json!({ "sent": "Zoe" })).await.unwrap();
+    for _ in 0..MOST_FAILURES {
+        let (of, token) = next(&pool, None, HOUR).await.unwrap();
+        assert_eq!(of, "b");
+        fail(db, &token, "no network").await.unwrap();
+    }
+    next(&pool, None, HOUR).await.unwrap();
+
+    let keys = |jobs: Vec<JobView>| jobs.into_iter().map(|job| job.key).collect::<Vec<_>>();
+    assert_eq!(keys(all(&pool).await), ["c", "d", "e", "a_b", "b", "a"]);
+    let every = Filter::default();
+    let mut states = counts(db, &every).await.unwrap();
+    states.sort_by_key(|(state, _)| state.name());
+    use State::{Active, Completed, Failed, Paused, Waiting};
+    assert_eq!(states, [(Active, 1), (Completed, 1), (Failed, 1), (Paused, 1), (Waiting, 2)]);
+    assert_eq!(keys(jobs(db, &every, Some(Waiting), 1, 1).await.unwrap()), ["e"]);
+
+    // A part of a text, and no pattern.
+    let find = |text: &str| Filter { find: Some(text.to_owned()), ..Filter::default() };
+    assert_eq!(keys(jobs(db, &find("zoe"), None, 0, 9).await.unwrap()), ["a"]);
+    assert_eq!(keys(jobs(db, &find("a_b"), None, 0, 9).await.unwrap()), ["a_b"]);
+    let other = Filter { queue: Some("other".into()), ..Filter::default() };
+    assert_eq!(counts(db, &other).await.unwrap(), [(Paused, 1)]);
+    let kinds = kinds(db).await.unwrap();
+    let kinds: Vec<_> = kinds.iter().map(|kind| (&*kind.queue, &*kind.name)).collect();
+    assert_eq!(kinds, [("other", "call"), ("q", "mail")]);
+
+    let fast = speed(db, &every).await.unwrap();
+    assert_eq!(fast.recent, 2);
+    assert!(fast.per_second().unwrap() > 0.0 && fast.median_seconds.is_some());
+    let idle = speed(db, &other).await.unwrap();
+    assert!(idle.per_second().is_none() && idle.oldest_waiting_seconds.is_none());
+    let slots = ended(db, &every).await.unwrap();
+    assert_eq!(slots.len(), 24);
+    let sum = slots.iter().fold((0, 0), |sum, slot| (sum.0 + slot.completed, sum.1 + slot.failed));
+    assert_eq!(sum, (1, 1));
 }
