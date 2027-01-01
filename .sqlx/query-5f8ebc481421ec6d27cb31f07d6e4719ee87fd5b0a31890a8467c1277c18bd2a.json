@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO people (issuer, subject, email) VALUES ($1, $2, $3)\n               ON CONFLICT (issuer, subject) DO UPDATE SET email = excluded.email",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f8ebc481421ec6d27cb31f07d6e4719ee87fd5b0a31890a8467c1277c18bd2a"
+}

@@ -1,0 +1,26 @@
+<!-- cargo-rdme start -->
+
+# What it is
+
+A job queue in Postgres, like BullMQ. A job has a name and JSON data. A worker takes it, and ends it with a JSON result.
+
+# What it refuses
+
+**What a job means.** The crate reads no data and no result. An app builds its own rules on these functions.
+
+# What it exports
+
+| Function | What it does |
+| --- | --- |
+| `migrate` | It makes the tables |
+| `add` | It adds jobs. A key that the queue has is not added again |
+| `take` | It locks the next job for a worker. A lock that ended frees its job |
+| `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
+| `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
+| `waiting`, `remove` | They list the jobs that no worker has, and delete them |
+| `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
+| `newest` | It lists the jobs, for a page |
+
+Each function takes a connection, so an app can use more than one in its own transaction.
+
+<!-- cargo-rdme end -->

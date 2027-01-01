@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM paused_groups WHERE queue = $1 AND \"group\" = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82d3b7b4611fdf271a2d6f3de223dac6afed36e3a991ef9a2bf2c26fbe9809c3"
+}

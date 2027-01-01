@@ -1,0 +1,218 @@
+//! The MCP server, `/mcp`: how an AI uses the queue. Each call stands alone: there is no session, and `oauth.rs` gives the
+//! person of its token.
+
+use std::sync::Arc;
+
+use axum::http::request::Parts;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
+use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, RoleServer, ServerHandler};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+use sqlx::PgPool;
+
+use crate::answer::Failure;
+use crate::checks::{self, Answer, Check, Kind, Taken, Task};
+use crate::config::Origin;
+use crate::sign_in::Person;
+
+pub type Service = StreamableHttpService<Tools, NeverSessionManager>;
+
+const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text. This is its queue. \
+    To do work: call take with the repository of the person (<owner>/<name> on GitHub), do what its answer says, and send the \
+    result with done. Then call take again, until the person has what they asked for or the queue is empty.";
+
+/// The MCP server at `app`.
+pub fn service(app: &Origin, database: PgPool) -> Service {
+    // `rmcp` lets an origin with no port match each port.
+    let port = app.root.port_or_known_default().unwrap_or_default();
+    let host = app.root.host_str().unwrap_or_default();
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_max_request_body_bytes(1 << 20)
+        .with_allowed_hosts([app.host.clone()])
+        // A page of another site cannot call the tools: the MCP specification asks for this check.
+        .with_allowed_origins([format!("{}://{host}:{port}", app.root.scheme())]);
+    let tools = Tools { database };
+    StreamableHttpService::new(move || Ok(tools.clone()), Arc::default(), config)
+}
+
+#[derive(Clone)]
+pub struct Tools {
+    database: PgPool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PushInput {
+    /// The repository on GitHub: <owner>/<name>.
+    repository: String,
+    /// The full id of the commit of the hashes. It is on GitHub.
+    commit: String,
+    checks: Vec<Check>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TakeInput {
+    /// The repository on GitHub: <owner>/<name>.
+    repository: String,
+    /// Only tasks of this kind. suspect: find places, for a cheap model. review: correct places, for a strong model. With none, the next task of each kind.
+    kind: Option<Kind>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DoneInput {
+    /// The ticket that take gave.
+    ticket: String,
+    answer: Answer,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FailInput {
+    /// The ticket that take gave.
+    ticket: String,
+    /// Why you cannot do the task.
+    why: String,
+}
+
+impl ServerHandler for Tools {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("repolice", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(vec![
+            tool::<PushInput>(
+                "push",
+                "Adds the checks of a commit to the queue: one rule against one package each. A check that the queue had before, with the same hashes, is not added again.",
+            ),
+            tool::<TakeInput>(
+                "take",
+                "Gives the next task of a repository, with all that is necessary to do it. Nobody else gets this task for two hours.",
+            ),
+            tool::<DoneInput>(
+                "done",
+                "Saves the answer of a task, or says what is wrong with its form: then nothing is saved, and you can send it again.",
+            ),
+            tool::<FailInput>(
+                "fail",
+                "Gives a task back when you cannot do it, so that another AI can take it now.",
+            ),
+        ]))
+    }
+
+    async fn call_tool(
+        &self,
+        call: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let person = context.extensions.get::<Parts>().and_then(|parts| parts.extensions.get());
+        let person: &Person =
+            person.ok_or_else(|| ErrorData::internal_error("the call has no person", None))?;
+        let input = call.arguments.unwrap_or_default();
+        let answer = match &*call.name {
+            "push" => self.push(input).await,
+            "take" => self.take(input, person).await,
+            "done" => self.done(input).await,
+            "fail" => self.fail(input).await,
+            name => return Err(ErrorData::invalid_params(format!("no tool {name}"), None)),
+        };
+        let answer = answer.map_err(|failure| {
+            eprintln!("repolice error: the tool {}: {failure}", call.name);
+            ErrorData::internal_error(failure.says().1, None)
+        })?;
+        Ok(match answer {
+            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Err(why) => CallToolResult::error(vec![ContentBlock::text(why)]),
+        }
+        .into())
+    }
+}
+
+fn tool<I: JsonSchema + 'static>(name: &'static str, description: &'static str) -> Tool {
+    Tool::new(name, description, Map::new()).with_input_schema::<I>()
+}
+
+fn read<T: DeserializeOwned>(input: Map<String, Value>) -> Result<T, String> {
+    serde_json::from_value(input.into()).map_err(|error| format!("The input is wrong: {error}."))
+}
+
+/// The text of a tool, or why it refuses the call.
+type Told = Result<Result<String, String>, Failure>;
+
+impl Tools {
+    async fn push(&self, input: Map<String, Value>) -> Told {
+        let PushInput { repository, commit, checks } = match read(input) {
+            Ok(input) => input,
+            Err(why) => return Ok(Err(why)),
+        };
+        let added = checks::push(&self.database, &repository, &commit, &checks).await?;
+        Ok(Ok(format!("{added} new tasks of {} checks.", checks.len())))
+    }
+
+    async fn take(&self, input: Map<String, Value>, person: &Person) -> Told {
+        let TakeInput { repository, kind } = match read(input) {
+            Ok(input) => input,
+            Err(why) => return Ok(Err(why)),
+        };
+        let task = checks::take(&self.database, &repository, kind, &person.email).await?;
+        Ok(Ok(match task {
+            Some(task) => told(&repository, &task)?,
+            None => format!("The queue has no task for {repository} now."),
+        }))
+    }
+
+    async fn done(&self, input: Map<String, Value>) -> Told {
+        match read(input) {
+            Ok(DoneInput { ticket, answer }) => {
+                let saved = checks::done(&self.database, &ticket, &answer).await?;
+                Ok(saved.map(|()| "Saved.".to_owned()))
+            }
+            Err(why) => Ok(Err(why)),
+        }
+    }
+
+    async fn fail(&self, input: Map<String, Value>) -> Told {
+        match read(input) {
+            Ok(FailInput { ticket, why }) => {
+                let ended = checks::fail(&self.database, &ticket, &why).await?;
+                Ok(ended.map(|()| "The task is free for another AI.".to_owned()))
+            }
+            Err(why) => Ok(Err(why)),
+        }
+    }
+}
+
+/// A task, as the AI reads it: what is its own, and then the prompt of its kind.
+fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
+    let Taken { kind, ticket, task: Task { commit, check, .. }, places } = task;
+    let Check { rule, package, .. } = check;
+    let mut text = format!(
+        "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
+         Rule: repolice/rules/{rule}.md\nPackage: {package}\n"
+    );
+    let prompt = match kind {
+        Kind::Suspect => include_str!("../prompts/suspect.md"),
+        Kind::Review => {
+            text += &format!("Places:\n{}\n", serde_json::to_string_pretty(places)?);
+            include_str!("../prompts/review.md")
+        }
+    };
+    Ok(format!("{text}\n{prompt}"))
+}

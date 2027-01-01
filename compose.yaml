@@ -1,0 +1,62 @@
+# repolice on your computer: `docker compose up --build`, then http://localhost:8787. Sign in as dev@example.com, with the
+# password `dev`. Each secret here is public: never use this file on a server that others can reach.
+name: repolice
+
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment: { POSTGRES_USER: repolice, POSTGRES_PASSWORD: dev }
+    configs: [{ source: keycloak-database, target: /docker-entrypoint-initdb.d/keycloak.sql }]
+    # The tests use it too.
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["database:/var/lib/postgresql"]
+    healthcheck:
+      # Not the socket: the server that makes the first files listens only there.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=repolice"]
+      interval: 2s
+      retries: 60
+
+  # The sign-in. The first start makes the realm of the folder `keycloak`; a later start does not read it.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    command: ["start-dev", "--import-realm"]
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres/keycloak
+      KC_DB_USERNAME: repolice
+      KC_DB_PASSWORD: dev
+      KC_HOSTNAME: http://localhost:8788
+      KC_HTTP_PORT: "8788"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: dev
+      # The values of the realm.
+      APP_URL: http://localhost:8787
+      OIDC_CLIENT_SECRET: dev
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+    # The two servers: repolice uses the network of this service.
+    ports: ["127.0.0.1:8787:8787", "127.0.0.1:8788:8788"]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8788"]
+      interval: 2s
+      retries: 150
+
+  repolice:
+    build: .
+    # The browser and the server must reach Keycloak at the same URL: with this, localhost is the same for the two.
+    network_mode: service:keycloak
+    depends_on: { keycloak: { condition: service_healthy } }
+    environment:
+      APP_URL: http://localhost:8787
+      DATABASE_URL: postgres://repolice:dev@postgres/repolice
+      OIDC_ISSUER_URL: http://localhost:8788/realms/repolice
+      OIDC_CLIENT_ID: repolice
+      OIDC_CLIENT_SECRET: dev
+      TOKEN_SIGNING_SECRET: dev-dev-dev-dev-dev-dev-dev-dev-dev
+
+configs:
+  keycloak-database: { content: CREATE DATABASE keycloak; }
+
+volumes:
+  database:
