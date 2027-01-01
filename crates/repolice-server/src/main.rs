@@ -6,6 +6,7 @@
 //! # What it refuses
 //!
 //! - **The code of a repository.** The server has no git. `repolice push` finds the checks, and sends the hashes.
+//! - **A correction.** It ends at a checked report. Only a new review closes one.
 //! - **A model.** It starts no AI, and knows nothing of credits or cost.
 //!
 //! # What it exports
@@ -14,10 +15,9 @@
 //! | --- | --- |
 //! | `push` | It gives a command, `repolice push <url>`, which finds the checks in a checkout and sends them here. The URL works for five minutes. The same check never comes two times, and a new one takes the place of an older one that waits |
 //! | `take` | It gives the next task of a repository and its prompt. Nobody else gets it for two hours |
-//! | `done` | It checks the form of the answer and saves it. The places of a `suspect` task become a `review` task, but not a place that an issue reports already |
+//! | `done` | It checks the form of the answer and saves it. The places of a `suspect` task become reports, and the open reports of this rule and package become a `review` task. A report that was wrong does not come back |
 //! | `fail` | It gives a task back with the reason, for another AI. After three attempts, the task ends |
-//!
-//! After a wrong place, `take` gives no more tasks of that text of the rule.
+//! | `reports` | It lists the checked reports that are open |
 //!
 //! | Path | Who calls it |
 //! | --- | --- |

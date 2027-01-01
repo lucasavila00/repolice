@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM reports\n                WHERE repository = $1 AND rule = $2 AND package = $3 AND file = $4\n                  AND regexp_replace(code, '\\s', '', 'g') = regexp_replace($5, '\\s', '', 'g')\n                  AND regexp_replace(sentence, '\\s', '', 'g') = regexp_replace($6, '\\s', '', 'g')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6fc691202e6f4346cc3409e0ed5617e89f14b8e49312023e11229fcfc57e6400"
+}

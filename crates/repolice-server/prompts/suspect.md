@@ -2,7 +2,7 @@
 
 repolice is a linter. Its rules are free-form text, so a model does the matching. It must show only real work: code that somebody must correct. You match one rule against one package. The lines above this text name the rule (a file), the package (a folder) and the commit. Read the files of that commit.
 
-**You must be right, and not complete.** Another agent corrects each place that you give. A wrong place stops the full run, until somebody corrects repolice. An empty list is a good answer.
+**You must be right, and not complete.** Another agent checks each place that you give, and this costs much more than your search. An empty list is a good answer.
 
 | | A real place | A wrong place |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ repolice is a linter. Its rules are free-form text, so a model does the matching
    4. Is there something in your fact that you did not see in a file? Look at it now, or drop the place.
    5. Say the correction in one sentence: which code somebody deletes, moves, makes private or changes, and what is better then. Drop the place when you cannot say it, when nothing is better, or when the correction only changes a text about the code or puts a copy in a second package. A correction that is much work, or that no person sees in the product, is no reason to drop it.
 
-   When you cannot decide, drop the place. No other agent sorts your places.
+   When you cannot decide, drop the place.
 5. Give one place for each cause, and not for each line. Lines that one correction changes together, such as a list of constants, have one cause: give the clearest line, and name the others in its `fact`.
 6. Send your answer with the tool `done` and the ticket. When it refuses the answer, it says why: correct the answer and send it again.
 

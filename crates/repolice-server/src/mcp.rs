@@ -35,7 +35,8 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     repolice, do it, send the result with done, and answer in one line. You call no take and read no code yourself. Start the \
     next subagent when one ends, until the person has what they asked for or the queue is empty. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
-    To fill the queue: call push, and run the command that it gives.";
+    To fill the queue: call push, and run the command that it gives. \
+    To see the result, which is the checked reports: call reports.";
 
 const INSTALL: &str =
     "cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli";
@@ -74,8 +75,17 @@ struct PushInput {
 struct TakeInput {
     /// The repository on GitHub: <owner>/<name>.
     repository: String,
-    /// Only tasks of this kind. suspect: find places, for a cheap model. review: correct places, for a strong model. With none, the next task of each kind.
+    /// Only tasks of this kind. suspect: find places, for a cheap model. review: check the reports of these places, for a strong model. With none, the next task of each kind.
     kind: Option<Kind>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReportsInput {
+    /// The repository on GitHub: <owner>/<name>.
+    repository: String,
+    /// Only the reports of this package: its folder in the repository. With none, all.
+    package: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -124,6 +134,10 @@ impl ServerHandler for Tools {
                 "fail",
                 "Gives a task back when you cannot do it, so that another AI can take it now.",
             ),
+            tool::<ReportsInput>(
+                "reports",
+                "Lists the checked reports of a repository that are open: the code breaks the rule, and a review confirmed it. What you do with them is not a part of repolice. Nothing closes a report directly: correct the code, or write in <package>/repolice-judgements.md why the code is right as it is, and the next check closes it.",
+            ),
         ]))
     }
 
@@ -141,6 +155,7 @@ impl ServerHandler for Tools {
             "take" => self.take(input, person).await,
             "done" => self.done(input).await,
             "fail" => self.fail(input).await,
+            "reports" => self.reports(input).await,
             name => return Err(ErrorData::invalid_params(format!("no tool {name}"), None)),
         };
         let answer = answer.map_err(|failure| {
@@ -214,11 +229,25 @@ impl Tools {
             Err(why) => Ok(Err(why)),
         }
     }
+
+    async fn reports(&self, input: Map<String, Value>) -> Told {
+        let ReportsInput { repository, package } = match read(input) {
+            Ok(input) => input,
+            Err(why) => return Ok(Err(why)),
+        };
+        let (reports, waiting) =
+            checks::checked(&self.database, &repository, package.as_deref()).await?;
+        let list = serde_json::to_string_pretty(&reports)?;
+        let count = reports.len();
+        Ok(Ok(format!(
+            "{count} checked reports are open. {waiting} initial reports wait for a review.\n{list}"
+        )))
+    }
 }
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
-    let Taken { kind, ticket, task: Task { commit, check, .. }, places } = task;
+    let Taken { kind, ticket, task: Task { commit, check, .. }, reports } = task;
     let Check { rule, package, .. } = check;
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
@@ -227,7 +256,8 @@ fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
     let prompt = match kind {
         Kind::Suspect => include_str!("../prompts/suspect.md"),
         Kind::Review => {
-            text += &format!("Places:\n{}\n", serde_json::to_string_pretty(places)?);
+            let reports = serde_json::to_string_pretty(reports)?;
+            text += &format!("Judgements: {package}/repolice-judgements.md\nReports:\n{reports}\n");
             include_str!("../prompts/review.md")
         }
     };

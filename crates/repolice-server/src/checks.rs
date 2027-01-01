@@ -2,8 +2,8 @@
 //!
 //! | Job | Its data | What its end does |
 //! | --- | --- | --- |
-//! | `suspect` | `Task` with no places | Its new places become a `review` job |
-//! | `review` | `Task` with the ids of its places | Each place gets its outcome. A wrong one pauses this text of the rule |
+//! | `suspect` | `Task` with no reports | Its places become initial reports. The open reports become a `review` job |
+//! | `review` | `Task` with the ids of its reports | Each report is right, wrong or closed |
 //!
 //! The server reads no code. Who pushes finds what changed, and the answer is checked only for its form.
 
@@ -51,16 +51,32 @@ pub struct Place {
     pub fact: String,
 }
 
-/// How a place of a review ended.
+/// What a review says of a report.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    /// The link of the pull request that corrects the code.
-    PullRequest(String),
-    /// The link of the issue that reports the place.
-    Issue(String),
-    /// Why the code does not break the rule.
+    /// The code breaks the rule: what shows it.
+    Right(String),
+    /// The code never broke the rule: why.
     Wrong(String),
+    /// The report was right, and is not now: what changed, or the judgement of the repository.
+    Closed(String),
+}
+
+/// A report, as a review and a reader of the checked reports see it.
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub rule: String,
+    pub package: String,
+    pub file: String,
+    pub code: String,
+    /// The sentence of the rule.
+    pub sentence: String,
+    pub fact: String,
+    pub state: String,
+    /// What the last review says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// The answer of a task.
@@ -69,7 +85,7 @@ pub enum Outcome {
 pub enum Answer {
     /// Of a suspect task: each place that can break the rule. It can be empty.
     Places(Vec<Place>),
-    /// Of a review task: how each place ended, in the order of the places of the task.
+    /// Of a review task: one for each report, in the order of the reports of the task.
     Outcomes(Vec<Outcome>),
 }
 
@@ -80,9 +96,9 @@ pub struct Task {
     pub commit: String,
     #[serde(flatten)]
     pub check: Check,
-    /// The ids of the places of a review, in the order of its answer.
+    /// The ids of the reports of a review, in the order of its answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub places: Vec<i64>,
+    pub reports: Vec<i64>,
 }
 
 impl Task {
@@ -115,7 +131,7 @@ pub struct Taken {
     pub kind: Kind,
     pub ticket: String,
     pub task: Task,
-    pub places: Vec<Place>,
+    pub reports: Vec<Report>,
 }
 
 /// Adds a suspect task for each check that the queue never had: the number of new ones. It takes the place of a task that waits
@@ -132,7 +148,7 @@ pub async fn push(
     })
     .await?;
     let job = |check: &Check| {
-        Task { commit: commit.clone(), check: check.clone(), places: vec![] }.job(Kind::Suspect)
+        Task { commit: commit.clone(), check: check.clone(), reports: vec![] }.job(Kind::Suspect)
     };
     let jobs = checks.iter().map(job).collect::<Result<Vec<_>, _>>()?;
     let added = job_queue::add(&mut change, repository, &jobs).await?;
@@ -174,18 +190,18 @@ pub async fn take(
         return Ok(None);
     };
     let task = Task::of(&job)?;
-    let places = sqlx::query_as!(
-        Place,
-        "SELECT file, code, sentence AS rule, fact FROM places WHERE id = ANY($1)
+    let reports = sqlx::query_as!(
+        Report,
+        "SELECT rule, package, file, code, sentence, fact, state, why FROM reports WHERE id = ANY($1)
            ORDER BY array_position($1, id)",
-        &task.places,
+        &task.reports,
     )
     .fetch_all(&mut *change)
     .await?;
     change.commit().await?;
     let ticket = job.lock_token.ok_or("a job that was taken has no token")?;
-    let kind = if task.places.is_empty() { Kind::Suspect } else { Kind::Review };
-    Ok(Some(Taken { kind, ticket, task, places }))
+    let kind = if task.reports.is_empty() { Kind::Suspect } else { Kind::Review };
+    Ok(Some(Taken { kind, ticket, task, reports }))
 }
 
 /// If a person stopped the tasks of the repository.
@@ -204,18 +220,14 @@ pub async fn done(
         return Ok(Err(NO_TICKET.to_owned()));
     };
     let task = Task::of(&job)?;
-    if let Err(why) = check(task.places.len(), answer) {
+    if let Err(why) = check(task.reports.len(), answer) {
         return Ok(Err(why));
     }
     match answer {
         Answer::Places(places) => suspected(&mut change, &job.queue, task, places).await?,
         Answer::Outcomes(outcomes) => {
-            for (place, outcome) in task.places.iter().zip(outcomes) {
-                end(&mut change, *place, outcome).await?;
-            }
-            if outcomes.iter().any(|outcome| matches!(outcome, Outcome::Wrong(_))) {
-                // The rule must change: its new text is another group.
-                job_queue::pause(&mut change, &job.queue, &job.group).await?;
+            for (report, outcome) in task.reports.iter().zip(outcomes) {
+                review(&mut change, *report, outcome).await?;
             }
         }
     }
@@ -224,7 +236,9 @@ pub async fn done(
     Ok(Ok(()))
 }
 
-/// Saves the new places of a check, and adds their review. It takes the place of an older review of the rule and the package.
+/// Saves the places of a check as reports, and adds their review. It takes the place of an older review of the rule and the package.
+///
+/// The review also gets the other open reports of the two: this is how a report closes after a change of the code or a judgement.
 async fn suspected(
     db: &mut PgConnection,
     repository: &str,
@@ -232,54 +246,104 @@ async fn suspected(
     places: &[Place],
 ) -> Result<(), Failure> {
     remove_old(db, repository, Kind::Review, |old| is_same_pair(old, &task.check)).await?;
-    let Check { rule, package, package_hash, .. } = &task.check;
-    let mut new = Vec::new();
+    let Check { rule, package, .. } = &task.check;
+    let mut found = Vec::new();
     for Place { file, code, rule: sentence, fact } in places {
-        // An issue reports the place with no end. A pull request ends it until the package changes. White space does not count.
-        let id = sqlx::query_scalar!(
-            r"INSERT INTO places (repository, rule, package, package_hash, file, code, sentence, fact)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE NOT EXISTS (
-                  SELECT FROM places JOIN outcomes ON place = id
-                    WHERE repository = $1 AND rule = $2 AND package = $3 AND file = $5
-                      AND regexp_replace(code, '\s', '', 'g') = regexp_replace($6, '\s', '', 'g')
-                      AND regexp_replace(sentence, '\s', '', 'g') = regexp_replace($7, '\s', '', 'g')
-                      AND (kind = 'issue' OR (kind = 'pull_request' AND package_hash = $4)))
-                RETURNING id",
+        // The same line and the same sentence are the same report. White space does not count.
+        let old = sqlx::query_scalar!(
+            r"SELECT id FROM reports
+                WHERE repository = $1 AND rule = $2 AND package = $3 AND file = $4
+                  AND regexp_replace(code, '\s', '', 'g') = regexp_replace($5, '\s', '', 'g')
+                  AND regexp_replace(sentence, '\s', '', 'g') = regexp_replace($6, '\s', '', 'g')",
             repository,
             rule,
             package,
-            package_hash,
+            file,
+            code,
+            sentence,
+        )
+        .fetch_optional(&mut *db)
+        .await?;
+        if let Some(old) = old {
+            found.push(old);
+            continue;
+        }
+        sqlx::query!(
+            "INSERT INTO reports (repository, rule, package, file, code, sentence, fact)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            repository,
+            rule,
+            package,
             file,
             code,
             sentence,
             fact,
         )
-        .fetch_optional(&mut *db)
+        .execute(&mut *db)
         .await?;
-        new.extend(id);
     }
-    if !new.is_empty() {
-        let review = Task { places: new, ..task }.job(Kind::Review)?;
+    // A wrong report never comes back. A closed one does when its line is found again: a correction or a judgement can go away.
+    let reports = sqlx::query_scalar!(
+        "SELECT id FROM reports
+           WHERE repository = $1 AND rule = $2 AND package = $3
+             AND (state IN ('initial', 'right') OR (state = 'closed' AND id = ANY($4)))
+           ORDER BY id",
+        repository,
+        rule,
+        package,
+        &found,
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    if !reports.is_empty() {
+        let review = Task { reports, ..task }.job(Kind::Review)?;
         job_queue::add(db, repository, &[review]).await?;
     }
     Ok(())
 }
 
-async fn end(db: &mut PgConnection, place: i64, outcome: &Outcome) -> Result<(), Failure> {
-    let (kind, value) = match outcome {
-        Outcome::PullRequest(link) => ("pull_request", link),
-        Outcome::Issue(link) => ("issue", link),
+async fn review(db: &mut PgConnection, report: i64, outcome: &Outcome) -> Result<(), Failure> {
+    let (state, why) = match outcome {
+        Outcome::Right(why) => ("right", why),
         Outcome::Wrong(why) => ("wrong", why),
+        Outcome::Closed(why) => ("closed", why),
     };
     sqlx::query!(
-        "INSERT INTO outcomes (place, kind, value) VALUES ($1, $2, $3)",
-        place,
-        kind,
-        value,
+        "UPDATE reports SET state = $2, why = $3, reviewed_at = now() WHERE id = $1",
+        report,
+        state,
+        why,
     )
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The checked reports of a repository that are open, and how many reports wait for a review.
+pub async fn checked(
+    database: &PgPool,
+    repository: &str,
+    package: Option<&str>,
+) -> Result<(Vec<Report>, i64), Failure> {
+    let reports = sqlx::query_as!(
+        Report,
+        "SELECT rule, package, file, code, sentence, fact, state, why FROM reports
+           WHERE repository = $1 AND state = 'right' AND ($2::TEXT IS NULL OR package = $2)
+           ORDER BY package, rule, file, id",
+        repository,
+        package,
+    )
+    .fetch_all(database)
+    .await?;
+    let waiting = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM reports
+             WHERE repository = $1 AND state = 'initial' AND ($2::TEXT IS NULL OR package = $2)"#,
+        repository,
+        package,
+    )
+    .fetch_one(database)
+    .await?;
+    Ok((reports, waiting))
 }
 
 /// Gives a task back, for another AI.
@@ -292,7 +356,7 @@ pub async fn fail(
     Ok(if is_open { Ok(()) } else { Err(NO_TICKET.to_owned()) })
 }
 
-/// Checks the form of an answer. `asked` is the number of places of a review task, and 0 for a suspect task.
+/// Checks the form of an answer. `asked` is the number of reports of a review task, and 0 for a suspect task.
 fn check(asked: usize, answer: &Answer) -> Result<(), String> {
     let filled = |texts: &[&String]| {
         let empty = texts.iter().any(|text| text.trim().is_empty());
@@ -306,17 +370,10 @@ fn check(asked: usize, answer: &Answer) -> Result<(), String> {
         (asked, Answer::Outcomes(outcomes)) => {
             if asked != outcomes.len() {
                 let sent = outcomes.len();
-                return Err(format!("The task has {asked} places, and you sent {sent} outcomes."));
+                return Err(format!("The task has {asked} reports, and you sent {sent} outcomes."));
             }
             outcomes.iter().try_for_each(|outcome| match outcome {
-                Outcome::PullRequest(link) | Outcome::Issue(link)
-                    if !link.starts_with("https://") =>
-                {
-                    Err(format!("`{link}` is not a link."))
-                }
-                Outcome::PullRequest(text) | Outcome::Issue(text) | Outcome::Wrong(text) => {
-                    filled(&[text])
-                }
+                Outcome::Right(why) | Outcome::Wrong(why) | Outcome::Closed(why) => filled(&[why]),
             })
         }
         (_, Answer::Places(_)) => Err("A review task needs `outcomes`.".to_owned()),
