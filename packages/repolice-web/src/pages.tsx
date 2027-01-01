@@ -13,6 +13,7 @@ import type {
   AuthorizeProps,
   ConnectProps,
   ErrorProps,
+  HomeProps,
   JobProps,
   Look,
   OverviewProps,
@@ -22,14 +23,15 @@ import type {
   WelcomeProps,
 } from "./contract.ts";
 import { PromptBuilder } from "./prompt/prompt-builder.tsx";
+import { Home } from "./reports/home.tsx";
 import { Overview } from "./reports/overview.tsx";
 import { Report } from "./reports/report.tsx";
 import { Reports } from "./reports/reports.tsx";
 import { Shell, Small } from "./shell.tsx";
 
-/** Asks for the prop `only` again each five seconds. A reload that fails changes nothing: the next one comes. */
-function useFresh(only: string): void {
-  usePoll(5000, { only: [only], onHttpException: ({ status }) => status < 500, onNetworkError: () => false });
+/** Asks for the props `only` again each five seconds. A reload that fails changes nothing: the next one comes. */
+function useFresh(...only: readonly string[]): void {
+  usePoll(5000, { only: [...only], onHttpException: ({ status }) => status < 500, onNetworkError: () => false });
 }
 
 /** The link of a look has no empty filter. */
@@ -39,16 +41,46 @@ const query = (look: Look): Look =>
 const useIsDark = (capabilities: Capabilities<ModeCapability>): boolean =>
   useSyncExternalStore(capabilities.mode.subscribe, capabilities.mode.isDark);
 
+function HomePage({
+  capabilities,
+  email,
+  list,
+  sums,
+}: HomeProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
+  useFresh("list", "sums");
+  const isDark = useIsDark(capabilities);
+  return (
+    <Shell
+      capabilities={capabilities}
+      title="Repositories"
+      part={null}
+      email={email}
+      repositories={[]}
+      repository={null}
+    >
+      <Home capabilities={capabilities} list={list} sums={sums} isDark={isDark} />
+    </Shell>
+  );
+}
+
 function OverviewPage({
   capabilities,
   email,
+  repositories,
   sums,
   of,
 }: OverviewProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
   useFresh("sums");
   const isDark = useIsDark(capabilities);
   return (
-    <Shell capabilities={capabilities} title="Overview" part="Overview" email={email}>
+    <Shell
+      capabilities={capabilities}
+      title="Overview"
+      part="Overview"
+      email={email}
+      repositories={repositories}
+      repository={of.repository}
+    >
       <Overview capabilities={capabilities} sums={sums} of={of} isDark={isDark} />
     </Shell>
   );
@@ -57,12 +89,20 @@ function OverviewPage({
 function ReportsPage({
   capabilities,
   email,
+  repositories,
   list,
   find,
 }: ReportsProps & { readonly capabilities: Capabilities<AppInertia> }) {
   useFresh("list");
   return (
-    <Shell capabilities={capabilities} title="Reports" part="Reports" email={email}>
+    <Shell
+      capabilities={capabilities}
+      title="Reports"
+      part="Reports"
+      email={email}
+      repositories={repositories}
+      repository={find.repository}
+    >
       <Reports capabilities={capabilities} list={list} find={find} />
     </Shell>
   );
@@ -71,11 +111,19 @@ function ReportsPage({
 function ReportPage({
   capabilities,
   email,
+  repositories,
   report,
 }: ReportProps & { readonly capabilities: Capabilities<AppInertia> }) {
   useFresh("report");
   return (
-    <Shell capabilities={capabilities} title={`Report #${String(report.id)}`} part="Reports" email={email}>
+    <Shell
+      capabilities={capabilities}
+      title={`Report #${String(report.id)}`}
+      part="Reports"
+      email={email}
+      repositories={repositories}
+      repository={report.repository}
+    >
       <Report capabilities={capabilities} report={report} />
     </Shell>
   );
@@ -84,6 +132,7 @@ function ReportPage({
 function QueuePage({
   capabilities,
   email,
+  repositories,
   board,
   look,
 }: QueueProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
@@ -92,7 +141,14 @@ function QueuePage({
   const isDark = useIsDark(capabilities);
   const stays = { preserveState: true, preserveScroll: true };
   return (
-    <Shell capabilities={capabilities} title="Queue" part="Queue" email={email}>
+    <Shell
+      capabilities={capabilities}
+      title="Queue"
+      part="Queue"
+      email={email}
+      repositories={repositories}
+      repository={look.queue}
+    >
       <Board
         board={board}
         look={look}
@@ -107,10 +163,22 @@ function QueuePage({
   );
 }
 
-function JobPage({ capabilities, email, job }: JobProps & { readonly capabilities: Capabilities<AppInertia> }) {
+function JobPage({
+  capabilities,
+  email,
+  repositories,
+  job,
+}: JobProps & { readonly capabilities: Capabilities<AppInertia> }) {
   useFresh("job");
   return (
-    <Shell capabilities={capabilities} title={`#${String(job.row.id)}`} part="Queue" email={email}>
+    <Shell
+      capabilities={capabilities}
+      title={`#${String(job.row.id)}`}
+      part="Queue"
+      email={email}
+      repositories={repositories}
+      repository={job.row.queue}
+    >
       <Job job={job} />
     </Shell>
   );
@@ -130,11 +198,20 @@ function Step({ title, children }: { readonly title: string; readonly children: 
 function ConnectPage({
   capabilities,
   email,
-  mcp,
   repositories,
+  mcp,
+  of,
 }: ConnectProps & { readonly capabilities: Capabilities<AppInertia | ClipboardCapability> }) {
+  const repository = of.repository ?? (repositories.length === 1 ? repositories[0] : null);
   return (
-    <Shell capabilities={capabilities} title="Connect an AI" part="Connect" email={email}>
+    <Shell
+      capabilities={capabilities}
+      title="Connect an AI"
+      part="Connect"
+      email={email}
+      repositories={repositories}
+      repository={repository}
+    >
       <PageHeader title="Connect an AI" />
       <div className="grid max-w-5xl grid-cols-[repeat(auto-fit,minmax(min(20rem,100%),1fr))] gap-x-4 gap-y-6">
         <Step title="Claude Code, one time">
@@ -149,7 +226,7 @@ function ConnectPage({
       </div>
       <Step title="Give it work">
         <span>Choose the work, fill in the orange places, and give the text to your AI.</span>
-        <PromptBuilder capabilities={capabilities} repositories={repositories} />
+        <PromptBuilder key={repository} capabilities={capabilities} repository={repository ?? ""} />
       </Step>
     </Shell>
   );
@@ -210,6 +287,7 @@ function AuthorizePage({ client, redirectHost, local, handle }: AuthorizeProps) 
 }
 
 export const pages = {
+  Home: HomePage,
   Overview: OverviewPage,
   Reports: ReportsPage,
   Report: ReportPage,

@@ -47,7 +47,7 @@ export function Report({
             search={{ repository, package: folder }}
             className="text-kumo-subtle hover:underline"
           >
-            {repository} · {folder}
+            {folder}
           </InertiaLink>
         }
       />

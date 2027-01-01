@@ -1,7 +1,7 @@
-// The home: where the reports are, and how many were right.
+// The overview of a repository: where the reports are, and how many were right.
 import type { Capabilities } from "@beff/diy";
-import { Empty, LayerCard, Select, Text } from "@cloudflare/kumo";
-import { InertiaLink, navigate } from "aula-inertia/react";
+import { Empty, LayerCard, Text } from "@cloudflare/kumo";
+import { InertiaLink } from "aula-inertia/react";
 import type { ReactNode } from "react";
 
 import { Tile } from "../board/tile.tsx";
@@ -36,32 +36,15 @@ export function Overview({
   readonly of: Of;
   readonly isDark: boolean;
 }) {
-  if (sums.length === 0 && of.repository == null) {
+  if (sums.length === 0) {
     return <Empty title="No reports yet" description="An AI adds them when it does the suspect tasks of the queue." />;
   }
   const all = counts(sums);
   const percent = rightPercent(all);
   const reviewed = all.right + all.closed + all.wrong;
-  const repositories = [...new Set(sums.map(({ repository }) => repository))];
   const withOpen = groups(sums, packageKey).filter((group) => open(counts(group)) > 0).length;
-  // Only the repositories of the sums are known here: with a filter, the way back is "All".
-  const choices = [
-    { value: "", label: "All repositories" },
-    ...repositories.map((name) => ({ value: name, label: name })),
-  ];
   return (
     <>
-      {(repositories.length > 1 || of.repository != null) && (
-        <Select
-          label="Repository"
-          className="w-72 max-w-full"
-          items={choices}
-          value={of.repository ?? ""}
-          onValueChange={(name) =>
-            navigate(capabilities, { to: "/", search: name == null || name === "" ? {} : { repository: name } })
-          }
-        />
-      )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(12.5rem,45%),1fr))] gap-3">
         <InertiaLink capabilities={capabilities} to="/reports" search={{ ...of, verdict: "right" }} className={TILE}>
           <Tile label="Checked reports" value={thousands(all.right)}>
@@ -112,9 +95,8 @@ export function Overview({
             isDark={isDark}
             lines={groups(sums, packageKey).flatMap((group) =>
               group.slice(0, 1).map(({ repository, package: name }) => ({
-                key: `${repository} ${name}`,
+                key: name,
                 name,
-                ...(repositories.length > 1 ? { below: repository } : {}),
                 find: { repository, package: name },
                 sums: group,
               })),

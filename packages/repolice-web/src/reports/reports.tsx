@@ -7,7 +7,7 @@ import { thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Find, List, ReportRow, Sum, Verdict } from "../contract.ts";
-import { type Counts, VERDICTS, VerdictBadge, counts, open, packageKey, word } from "./verdict.tsx";
+import { type Counts, VERDICTS, VerdictBadge, counts, open, word } from "./verdict.tsx";
 
 const isSet = (text: string | null | undefined): text is string => text != null && text !== "";
 
@@ -16,8 +16,8 @@ const filled = (find: Find): Find =>
   Object.fromEntries(Object.entries(find).filter(([, value]) => value != null && value !== ""));
 
 /** If the sum is one of `find`. `but` is a filter that does not count, for the choices of that filter. */
-function fits(sum: Sum, find: Find, but?: "repository" | "package" | "rule" | null | undefined): boolean {
-  return (["repository", "package", "rule", "sentence"] as const).every(
+function fits(sum: Sum, find: Find, but?: "package" | "rule" | null | undefined): boolean {
+  return (["package", "rule", "sentence"] as const).every(
     (name) => name === but || !isSet(find[name]) || find[name] === sum[name],
   );
 }
@@ -33,7 +33,7 @@ function Filters({
       { to: "/reports", search: filled({ ...find, page: null, ...next }) },
       { preserveState: true, preserveScroll: true },
     );
-  const choice = (label: string, all: string, name: "repository" | "package" | "rule") => {
+  const choice = (label: string, all: string, name: "package" | "rule") => {
     const names = new Set(sums.filter((sum) => fits(sum, find, name)).map((sum) => sum[name]));
     const now = find[name];
     if (isSet(now)) names.add(now);
@@ -57,7 +57,6 @@ function Filters({
         show({ text: typeof text === "string" ? text : null });
       }}
     >
-      {choice("Repository", "All repositories", "repository")}
       {choice("Package", "All packages", "package")}
       {choice("Rule", "All rules", "rule")}
       <div className="min-w-60 flex-1">
@@ -164,12 +163,12 @@ export function Reports({
         <Empty title="No reports here" />
       ) : (
         <>
-          {[...Map.groupBy(list.rows, packageKey)].map(([key, rows]) => (
+          {[...Map.groupBy(list.rows, (row) => row.package)].map(([key, rows]) => (
             <LayerCard key={key} className="overflow-hidden">
               <h2 className="m-0 flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-3 text-[14px] leading-5">
-                <span className="font-semibold wrap-anywhere">{rows[0]?.package}</span>
+                <span className="font-semibold wrap-anywhere">{key}</span>
                 <span className="text-[13px] font-normal text-kumo-subtle">
-                  {sumText(counts(sums.filter((sum) => packageKey(sum) === key)))}
+                  {sumText(counts(sums.filter((sum) => sum.package === key)))}
                 </span>
               </h2>
               <ul className="m-0 list-none p-0">

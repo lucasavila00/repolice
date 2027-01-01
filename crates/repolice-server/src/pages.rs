@@ -12,6 +12,7 @@ use axum::extract;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{MethodRouter, any};
+use job_queue::view::{self, Filter, State};
 use job_queue_board::{Board, Job, Look};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -47,18 +48,19 @@ impl Who {
 #[allow(dead_code, reason = "the macro makes more than a small app uses")]
 mod routes {
     use super::{
-        ConnectProps, Find, JobPath, JobProps, Look, Of, OverviewProps, PauseQueue, QueueProps,
-        ReportProps, ReportsProps, SignOut, Who, who,
+        ConnectProps, Find, HomeProps, JobPath, JobProps, Look, Of, OverviewProps, PauseQueue,
+        QueueProps, ReportProps, ReportsProps, SignOut, Who, who,
     };
 
     aula_inertia::routes! {
         scope who: SignedIn, cache: Nobody {
             page "/queue" => QUEUE(query: Look) -> QueueProps;
             page "/jobs/{id}" => JOB(path: JobPath) -> JobProps;
-            page "/" => OVERVIEW(query: Of) -> OverviewProps;
+            page "/" => HOME() -> HomeProps;
+            page "/overview" => OVERVIEW(query: Of) -> OverviewProps;
             page "/reports" => REPORTS(query: Find) -> ReportsProps;
             page "/reports/{id}" => REPORT(path: JobPath) -> ReportProps;
-            page "/connect" => CONNECT() -> ConnectProps;
+            page "/connect" => CONNECT(query: Of) -> ConnectProps;
             action "/actions/queue/pause" => PAUSE(body: PauseQueue);
             action "/actions/sign-out" => SIGN_OUT(body: SignOut);
         }
@@ -69,6 +71,18 @@ mod routes {
 #[derive(Deserialize, Serialize, TS)]
 pub struct JobPath {
     id: i64,
+}
+
+/// A repository in the list.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Repository {
+    name: String,
+    /// If a person stopped its queue.
+    is_paused: bool,
+    /// The tasks that have no end.
+    #[ts(type = "number")]
+    open_tasks: i64,
 }
 
 /// Stops or starts a queue. It is the only control of a person: ADR 1.
@@ -104,12 +118,13 @@ macro_rules! components {
 }
 
 components! {
-    "Queue": QueueProps { email: String, board: Board, look: Look, }
-    "Job": JobProps { email: String, job: Job, }
-    "Overview": OverviewProps { email: String, sums: Vec<Sum>, of: Of, }
-    "Reports": ReportsProps { email: String, list: List, find: Find, }
-    "Report": ReportProps { email: String, report: Finding, }
-    "Connect": ConnectProps { email: String, mcp: String, repositories: Vec<String>, }
+    "Home": HomeProps { email: String, list: Vec<Repository>, sums: Vec<Sum>, }
+    "Queue": QueueProps { email: String, repositories: Vec<String>, board: Board, look: Look, }
+    "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
+    "Overview": OverviewProps { email: String, repositories: Vec<String>, sums: Vec<Sum>, of: Of, }
+    "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
+    "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }
+    "Connect": ConnectProps { email: String, repositories: Vec<String>, mcp: String, of: Of, }
     "Welcome": WelcomeProps { sign_in: String, }
     "Error": ErrorProps { status: u16, message: String, }
     "Authorize":
@@ -175,6 +190,7 @@ impl Lets<who::SignedIn> for WebApp {
 /// The answer of each path that is not one of the router: a page, an action, or the page of an error.
 pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
     let handlers = Handlers::<WebApp> {
+        HOME: page_handler(home),
         QUEUE: page_handler(queue),
         JOB: page_handler(job),
         OVERVIEW: page_handler(overview),
@@ -202,6 +218,46 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
     })
 }
 
+/// The names of the repositories: each one has its own queue.
+async fn repositories(server: &Server) -> Result<Vec<String>, Reply> {
+    let db = &mut *server.database.acquire().await?;
+    let queues = view::queues(db, &Filter::default()).await?;
+    Ok(queues.into_iter().map(|queue| queue.name).collect())
+}
+
+/// A page is of one repository. With none, the person chooses one on the home.
+fn need(repository: Option<&String>) -> Result<(), Reply> {
+    if repository.is_some_and(|name| !name.is_empty()) { Ok(()) } else { Err(redirect("/")) }
+}
+
+/// `/`: the repositories. With only one, it opens this one.
+async fn home(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    (): (),
+) -> Result<HomeProps, Reply> {
+    let db = &mut *server.database.acquire().await?;
+    let queues = view::queues(db, &Filter::default()).await?;
+    if let [one] = &queues[..] {
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        let query = query.append_pair("repository", &one.name).finish();
+        return Err(redirect(format!("/overview?{query}")));
+    }
+    let mut list = Vec::new();
+    for view::Queue { name, is_paused } in queues {
+        let filter = Filter { queue: Some(name.clone()), ..Filter::default() };
+        let counts = view::counts(db, &filter).await?;
+        let is_open = |state: State| !matches!(state, State::Completed | State::Failed);
+        let open_tasks =
+            counts.iter().filter(|(state, _)| is_open(*state)).map(|(_, count)| count).sum();
+        list.push(Repository { name, is_paused, open_tasks });
+    }
+    let sums = reports::sums(&server.database, None, None).await?;
+    Ok(HomeProps { email: person.email, list, sums })
+}
+
 /// `/queue`: the queue.
 async fn queue(
     WebApp(server): WebApp,
@@ -210,8 +266,10 @@ async fn queue(
     (): (),
     look: Look,
 ) -> Result<QueueProps, Reply> {
+    need(look.queue.as_ref())?;
+    let repositories = repositories(&server).await?;
     let board = job_queue_board::board(&mut *server.database.acquire().await?, &look).await?;
-    Ok(QueueProps { email: person.email, board, look })
+    Ok(QueueProps { email: person.email, repositories, board, look })
 }
 
 /// `/jobs/<number>`: a job of the queue.
@@ -224,10 +282,10 @@ async fn job(
 ) -> Result<JobProps, Reply> {
     let job = job_queue_board::job(&mut *server.database.acquire().await?, id).await?;
     let job = job.ok_or_else(|| failure(StatusCode::NOT_FOUND, "No job has this number."))?;
-    Ok(JobProps { email: person.email, job })
+    Ok(JobProps { email: person.email, repositories: repositories(&server).await?, job })
 }
 
-/// `/`: where the reports are, and how many were right.
+/// `/overview`: where the reports are, and how many were right.
 async fn overview(
     WebApp(server): WebApp,
     person: Person,
@@ -235,8 +293,10 @@ async fn overview(
     (): (),
     of: Of,
 ) -> Result<OverviewProps, Reply> {
+    need(of.repository.as_ref())?;
+    let repositories = repositories(&server).await?;
     let sums = reports::sums(&server.database, of.repository.as_ref(), None).await?;
-    Ok(OverviewProps { email: person.email, sums, of })
+    Ok(OverviewProps { email: person.email, repositories, sums, of })
 }
 
 /// `/reports`: the list of the reports.
@@ -247,8 +307,10 @@ async fn reports(
     (): (),
     find: Find,
 ) -> Result<ReportsProps, Reply> {
+    need(find.repository.as_ref())?;
+    let repositories = repositories(&server).await?;
     let list = reports::list(&server.database, &find).await?;
-    Ok(ReportsProps { email: person.email, list, find })
+    Ok(ReportsProps { email: person.email, repositories, list, find })
 }
 
 /// `/reports/<number>`: one report.
@@ -262,22 +324,19 @@ async fn report(
     let report = reports::finding(&server.database, id).await?;
     let report =
         report.ok_or_else(|| failure(StatusCode::NOT_FOUND, "No report has this number."))?;
-    Ok(ReportProps { email: person.email, report })
+    Ok(ReportProps { email: person.email, repositories: repositories(&server).await?, report })
 }
 
-/// `/connect`: how an AI uses the queue.
+/// `/connect`: how an AI uses the queue. It needs no repository: the first one comes from here too.
 async fn connect(
     WebApp(server): WebApp,
     person: Person,
     _: Request,
     (): (),
-    (): (),
+    of: Of,
 ) -> Result<ConnectProps, Reply> {
     let mcp = format!("{}{MCP}", server.config.app_url.url);
-    let kinds = job_queue::view::kinds(&mut *server.database.acquire().await?).await?;
-    let mut repositories: Vec<_> = kinds.into_iter().map(|kind| kind.queue).collect();
-    repositories.dedup();
-    Ok(ConnectProps { email: person.email, mcp, repositories })
+    Ok(ConnectProps { email: person.email, repositories: repositories(&server).await?, mcp, of })
 }
 
 /// Stops or starts a queue, and shows the page of the person again.

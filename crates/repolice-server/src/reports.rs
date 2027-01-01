@@ -41,7 +41,7 @@ pub struct Find {
     pub page: Option<i64>,
 }
 
-/// The query string of the overview.
+/// The query string of a page that has only the repository.
 #[derive(Clone, Default, Deserialize, Serialize, TS)]
 #[ts(optional_fields = nullable)]
 pub struct Of {

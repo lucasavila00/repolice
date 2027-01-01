@@ -32,7 +32,8 @@ export function Legend({ of, isDark }: { readonly of: Counts; readonly isDark: b
   );
 }
 
-function Bar({ of, most, isDark }: { readonly of: Counts; readonly most: number; readonly isDark: boolean }) {
+/** One bar, with a part for each verdict. */
+export function Bar({ of, most, isDark }: { readonly of: Counts; readonly most: number; readonly isDark: boolean }) {
   const text = VERDICTS.filter((verdict) => of[verdict] > 0).map(
     (verdict) => `${word(verdict)}: ${String(of[verdict])}`,
   );

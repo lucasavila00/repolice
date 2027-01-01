@@ -18,14 +18,14 @@ const LABELS: Readonly<
 
 export function PromptBuilder({
   capabilities,
-  repositories,
+  repository,
 }: {
   readonly capabilities: Capabilities<ClipboardCapability>;
-  /** Those that the queue knows. */
-  readonly repositories: readonly string[];
+  /** The one of the page. Empty: the person writes it. */
+  readonly repository: string;
 }) {
   const [work, setWork] = useState<Work>("suspect");
-  const [values, setValues] = useState<Values>({ repository: repositories[0] ?? "", folder: "", most: "3" });
+  const [values, setValues] = useState<Values>({ repository, folder: "", most: "3" });
   const [more, setMore] = useState("");
   const [copied, setCopied] = useState<string | null | undefined>(null);
   const fields = FIELDS.filter((field) => uses(work, field));

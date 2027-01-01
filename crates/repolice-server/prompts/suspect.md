@@ -8,9 +8,9 @@ repolice is a linter. Its rules are free-form text, which the repository writes,
 
 | | A real place | A wrong place |
 | --- | --- | --- |
-| **The README says** | `aula-mobject` refuses a drawing: "`aula-scene` writes it" | The API of `aula-cloud-store` has "no path" |
-| **The code has** | A field of `aula-mobject` in which `aula-scene` keeps its own drawing of a loop | A function `path` that gives the name of a project, such as `acme/finance` |
-| **Why** | The reason of the README is true for the field. The field moves to `aula-scene`, and the code is better. The videos do not change, and this is no reason to drop the place | Only the word is the same. The README speaks of the path of a web page. There is nothing to correct |
+| **The README says** | `shop-cart` refuses a price: "`shop-prices` calculates it" | The API of `shop-orders` has "no path" |
+| **The code has** | A field of `shop-cart` in which `shop-prices` keeps its own sum of a discount | A function `path` that gives the folders of a category, such as `garden/tools` |
+| **Why** | The reason of the README is true for the field. The field moves to `shop-prices`, and the code is better. The prices do not change, and this is no reason to drop the place | Only the word is the same. The README speaks of the path of a web page. There is nothing to correct |
 
 1. Read the rule. When it says how to work, such as questions to answer first, do that. Change no file.
 2. Before you search for places, read the README of the package and all that the package gives to others. Then write two texts, with the names of the code:
