@@ -15,7 +15,7 @@
 //! | `take` | It locks the next job for a worker. A lock that ended frees its job |
 //! | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
-//! | `waiting`, `remove` | They list the jobs that no worker has, and delete them |
+//! | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
 //! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
 //! | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
@@ -158,13 +158,12 @@ pub async fn fail(db: &mut PgConnection, token: &str, error: &str) -> sqlx::Resu
     Ok(ended.execute(db).await?.rows_affected() > 0)
 }
 
-/// The jobs with this name that no worker has, the paused ones too.
-pub async fn waiting(db: &mut PgConnection, queue: &str, name: &str) -> sqlx::Result<Vec<Job>> {
+/// The jobs with this name that have no end: those that wait, the paused ones, and those that a worker has.
+pub async fn open(db: &mut PgConnection, queue: &str, name: &str) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
         r#"SELECT id, queue, name, "group", data, lock_token
-             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL
-               AND (locked_until IS NULL OR locked_until <= now()) ORDER BY id"#,
+             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL ORDER BY id"#,
         queue,
         name,
     )

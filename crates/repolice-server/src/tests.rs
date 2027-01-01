@@ -89,7 +89,7 @@ async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
     take(database, SHOP, kind, ANA).await.unwrap()
 }
 
-async fn answer(database: &PgPool, task: &Taken, answer: Answer) -> Result<(), String> {
+async fn answer(database: &PgPool, task: &Taken, answer: Answer) -> Result<&'static str, String> {
     done(database, &task.ticket, &answer).await.unwrap()
 }
 
@@ -228,6 +228,45 @@ async fn a_new_check_takes_the_place_of_an_old_one(database: PgPool) {
     // An AI gives it back.
     fail(&database, &review.ticket, "no access").await.unwrap().unwrap();
     assert!(next(&database, Some(Kind::Review)).await.is_some());
+}
+
+#[sqlx::test]
+async fn an_old_task_goes_away(database: PgPool) {
+    tables(&database).await;
+    let list = |hash| check("no-panic", "crates/list", hash);
+    let places = || found(vec![place("a.rs")]);
+    push(&database, SHOP, "c1", &[list("1"), check("no-panic", "crates/text", "1")]).await.unwrap();
+    let task = next(&database, None).await.unwrap();
+    answer(&database, &task, places()).await.unwrap();
+
+    // Its review waits, and the package changes. Another package is not there now.
+    push(&database, SHOP, "c2", &[list("2")]).await.unwrap();
+    let old = next(&database, None).await.unwrap();
+    assert_eq!((old.kind, &*old.task.commit), (Kind::Suspect, "c2"));
+    assert!(next(&database, None).await.is_none());
+
+    // The package changes while an AI has the task.
+    push(&database, SHOP, "c3", &[list("3")]).await.unwrap();
+    let said = answer(&database, &old, found(vec![place("b.rs")])).await.unwrap();
+    assert!(said.contains("changed no report"), "{said}");
+    let new = next(&database, None).await.unwrap();
+    assert_eq!((new.kind, &*new.task.commit), (Kind::Suspect, "c3"));
+    assert_eq!(answer(&database, &new, places()).await.unwrap(), "Saved.");
+    assert_eq!(files(&next(&database, None).await.unwrap()), ["a.rs"]);
+}
+
+#[sqlx::test]
+async fn a_review_stays_when_no_new_task_does_its_work(database: PgPool) {
+    tables(&database).await;
+    let list = |hash| [check("no-panic", "crates/list", hash)];
+    for hash in ["1", "2"] {
+        push(&database, SHOP, hash, &list(hash)).await.unwrap();
+        let task = next(&database, Some(Kind::Suspect)).await.unwrap();
+        answer(&database, &task, found(vec![place("a.rs")])).await.unwrap();
+    }
+    // The package is again as it was: the queue had this check.
+    assert_eq!(push(&database, SHOP, "3", &list("1")).await.unwrap(), 0);
+    assert_eq!(files(&next(&database, None).await.unwrap()), ["a.rs"]);
 }
 
 #[sqlx::test]
