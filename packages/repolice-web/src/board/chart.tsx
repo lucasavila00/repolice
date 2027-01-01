@@ -6,7 +6,7 @@ import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
 import type { Ended } from "../contract.ts";
-import { clock, thousands } from "./texts.ts";
+import { clock, instant, thousands } from "./texts.ts";
 
 echarts.use([
   AriaComponent,
@@ -22,7 +22,7 @@ export default function EndedChart({ ended, isDark }: { readonly ended: readonly
   const part = (name: string, color: string, count: (slot: Ended) => number) => ({
     name,
     color,
-    data: ended.map((slot): [number, number] => [Date.parse(slot.from), count(slot)]),
+    data: ended.map((slot): [number, number] => [instant(slot.from), count(slot)]),
   });
   const data = [
     part("Completed", ChartPalette.categorical(0, isDark), (slot) => slot.completed),

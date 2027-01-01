@@ -65,18 +65,17 @@ export const PROMPTS: Readonly<Record<Work, readonly Part[]>> = {
 export const uses = (work: Work, field: Field): boolean =>
   PROMPTS[work].some((part) => typeof part !== "string" && part.field === field);
 
+const PROBLEMS: Readonly<Record<Field, (value: string) => string | null | undefined>> = {
+  repository: (value) => {
+    if (value === "") return "Write the repository.";
+    return /^[\w.-]+\/[\w.-]+$/.test(value) ? null : "Write it as owner/name.";
+  },
+  folder: (value) => (value === "" ? "Write the folder of your checkout." : null),
+  most: (value) => (/^[1-9]\d?$/.test(value) ? null : "Write a number from 1 to 99."),
+};
+
 /** What is wrong with a value. Null: it is good. */
-export function problem(field: Field, value: string): string | null {
-  switch (field) {
-    case "repository":
-      if (value.trim() === "") return "Write the repository.";
-      return /^[\w.-]+\/[\w.-]+$/.test(value.trim()) ? null : "Write it as owner/name.";
-    case "folder":
-      return value.trim() === "" ? "Write the folder of your checkout." : null;
-    case "most":
-      return /^[1-9]\d?$/.test(value.trim()) ? null : "Write a number from 1 to 99.";
-  }
-}
+export const problem = (field: Field, value: string): string | null | undefined => PROBLEMS[field](value.trim());
 
 /** The text of the prompt. Call it only when no value has a problem. */
 export function promptText(work: Work, values: Values, more: string): string {

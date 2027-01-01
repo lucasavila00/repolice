@@ -14,7 +14,7 @@ function Fact({
   children,
 }: {
   readonly label: string;
-  readonly wide?: true;
+  readonly wide?: true | null | undefined;
   readonly children: ReactNode;
 }) {
   return (

@@ -1,0 +1,5 @@
+# The image has a static program of musl, as aula. The linker is the LLD of the Rust toolchain.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+# The threads get a stack of 8 MB, as with glibc. The default of musl is 128 KB.
+rustflags = ["-C", "link-args=-z stack-size=8388608 --build-id=sha1 -z pack-relative-relocs"]

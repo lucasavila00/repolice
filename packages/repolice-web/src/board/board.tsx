@@ -11,7 +11,7 @@ import { about, ago, between, long, moment, perHour, thousands } from "./texts.t
 const EndedChart = lazy(() => import("./chart.tsx"));
 
 /** The address and the click of a link. */
-export interface LinkTo {
+interface LinkTo {
   readonly href: string;
   readonly onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
@@ -228,7 +228,7 @@ export function Board({ board, look, isDark, linkTo, linkToJob, onLook, onPause,
       </span>
     ),
     nativeButton: false,
-    // oxlint-disable-next-line jsx-a11y/anchor-has-content -- the tab puts its label in it
+    // oxlint-disable-next-line jsx-a11y-js/anchor-has-content -- the tab puts its label in it
     render: <a {...linkTo({ ...look, state: value === "all" ? null : value, page: null })} />,
   });
   return (

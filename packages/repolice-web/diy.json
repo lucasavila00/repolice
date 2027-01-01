@@ -1,0 +1,4 @@
+{
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "ignore": ["**/node_modules/**", "**/generated/**", "**/dist/**"]
+}

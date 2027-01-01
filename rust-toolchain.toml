@@ -2,3 +2,5 @@
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
+# The program of the image.
+targets = ["x86_64-unknown-linux-musl"]

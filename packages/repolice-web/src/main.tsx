@@ -63,6 +63,7 @@ void createInertiaApp({
   title: (title) => (title === "" ? "repolice" : `${title} · repolice`),
   resolve: resolve(capabilities, app, pages),
   setup: ({ App, props }) => {
+    // oxlint-disable-next-line no-restricted-properties -- the library checks the value that it gets
     keepVersion(http, props.initialPage.version, JSON.parse, (url) => window.location.assign(url));
     root.render(<App {...props} />);
   },

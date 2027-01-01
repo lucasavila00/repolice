@@ -1,0 +1,5 @@
+#!/bin/sh
+# Installs the git hooks: `pnpm install` of packages/repolice-web runs this. It does nothing in CI or outside a git checkout.
+[ -n "${CI:-}" ] && exit 0
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+git config core.hooksPath .githooks

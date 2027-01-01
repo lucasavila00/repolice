@@ -9,8 +9,12 @@
     "build": "pnpm parsers && vite build --configLoader runner",
     "storybook": "pnpm parsers && storybook dev --port 6006",
     "build-storybook": "pnpm parsers && storybook build --output-dir storybook-static",
-    "check": "pnpm parsers && tsc --noEmit -p . && oxfmt --check . && oxlint --react-plugin --deny-warnings . && vitest run",
-    "format": "oxfmt ."
+    "check": "pnpm parsers && tsc --noEmit -p . && oxfmt --check . && pnpm lint && pnpm diy:check && pnpm knip && vitest run",
+    "format": "oxfmt .",
+    "prepare": "[ ! -f ../../.githooks/install ] || sh ../../.githooks/install",
+    "lint": "oxlint --type-aware --deny-warnings .",
+    "diy:check": "diy-cli -p diy.json",
+    "knip": "knip"
   },
   "dependencies": {
     "@beff/client": "^1.0.1",
@@ -27,12 +31,18 @@
   },
   "devDependencies": {
     "@beff/cli": "^1.0.1",
+    "@beff/diy-cli": "^0.0.39",
     "@storybook/react-vite": "^11.1.2",
     "@types/node": "^24.19.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "knip": "^6.49.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "storybook": "^11.1.2",
     "typescript": "7.1.2",
     "vite": "^8.4.0",

@@ -1,4 +1,4 @@
 {
   "printWidth": 120,
-  "ignorePatterns": ["src/contract.ts", "generated", "dist", "storybook-static", "stories/reports.json"]
+  "ignorePatterns": ["src/contract.ts", "generated", "dist", "storybook-static", "lint", "stories/reports.json"]
 }

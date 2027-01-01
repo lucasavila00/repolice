@@ -8,7 +8,7 @@ import { type ReactNode, useSyncExternalStore } from "react";
 
 import { Board } from "./board/board.tsx";
 import { Job } from "./board/job.tsx";
-import type { AppCapability, AppInertia } from "./capabilities.ts";
+import type { AppInertia, ClipboardCapability, ModeCapability } from "./capabilities.ts";
 import type {
   AuthorizeProps,
   ConnectProps,
@@ -27,8 +27,6 @@ import { Report } from "./reports/report.tsx";
 import { Reports } from "./reports/reports.tsx";
 import { Shell, Small } from "./shell.tsx";
 
-type Bag<Of extends AppCapability = AppInertia> = { readonly capabilities: Capabilities<Of> };
-
 /** Asks for the prop `only` again each five seconds. A reload that fails changes nothing: the next one comes. */
 function useFresh(only: string): void {
   usePoll(5000, { only: [only], onHttpException: ({ status }) => status < 500, onNetworkError: () => false });
@@ -38,10 +36,15 @@ function useFresh(only: string): void {
 const query = (look: Look): Look =>
   Object.fromEntries(Object.entries(look).filter(([, value]) => value != null && value !== ""));
 
-const useIsDark = (capabilities: Capabilities<AppCapability>): boolean =>
+const useIsDark = (capabilities: Capabilities<ModeCapability>): boolean =>
   useSyncExternalStore(capabilities.mode.subscribe, capabilities.mode.isDark);
 
-function OverviewPage({ capabilities, email, sums, of }: OverviewProps & Bag<AppCapability>) {
+function OverviewPage({
+  capabilities,
+  email,
+  sums,
+  of,
+}: OverviewProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
   useFresh("sums");
   const isDark = useIsDark(capabilities);
   return (
@@ -51,7 +54,12 @@ function OverviewPage({ capabilities, email, sums, of }: OverviewProps & Bag<App
   );
 }
 
-function ReportsPage({ capabilities, email, list, find }: ReportsProps & Bag) {
+function ReportsPage({
+  capabilities,
+  email,
+  list,
+  find,
+}: ReportsProps & { readonly capabilities: Capabilities<AppInertia> }) {
   useFresh("list");
   return (
     <Shell capabilities={capabilities} title="Reports" part="Reports" email={email}>
@@ -60,7 +68,11 @@ function ReportsPage({ capabilities, email, list, find }: ReportsProps & Bag) {
   );
 }
 
-function ReportPage({ capabilities, email, report }: ReportProps & Bag) {
+function ReportPage({
+  capabilities,
+  email,
+  report,
+}: ReportProps & { readonly capabilities: Capabilities<AppInertia> }) {
   useFresh("report");
   return (
     <Shell capabilities={capabilities} title={`Report #${String(report.id)}`} part="Reports" email={email}>
@@ -69,7 +81,12 @@ function ReportPage({ capabilities, email, report }: ReportProps & Bag) {
   );
 }
 
-function QueuePage({ capabilities, email, board, look }: QueueProps & Bag<AppCapability>) {
+function QueuePage({
+  capabilities,
+  email,
+  board,
+  look,
+}: QueueProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
   useFresh("board");
   const pause = useAction(capabilities, "/actions/queue/pause", {});
   const isDark = useIsDark(capabilities);
@@ -90,7 +107,7 @@ function QueuePage({ capabilities, email, board, look }: QueueProps & Bag<AppCap
   );
 }
 
-function JobPage({ capabilities, email, job }: JobProps & Bag) {
+function JobPage({ capabilities, email, job }: JobProps & { readonly capabilities: Capabilities<AppInertia> }) {
   useFresh("job");
   return (
     <Shell capabilities={capabilities} title={`#${String(job.row.id)}`} part="Queue" email={email}>
@@ -110,7 +127,12 @@ function Step({ title, children }: { readonly title: string; readonly children: 
   );
 }
 
-function ConnectPage({ capabilities, email, mcp, repositories }: ConnectProps & Bag<AppCapability>) {
+function ConnectPage({
+  capabilities,
+  email,
+  mcp,
+  repositories,
+}: ConnectProps & { readonly capabilities: Capabilities<AppInertia | ClipboardCapability> }) {
   return (
     <Shell capabilities={capabilities} title="Connect an AI" part="Connect" email={email}>
       <PageHeader title="Connect an AI" />
@@ -144,7 +166,11 @@ function WelcomePage({ signIn }: WelcomeProps) {
   );
 }
 
-function ErrorPage({ capabilities, status, message }: ErrorProps & Bag) {
+function ErrorPage({
+  capabilities,
+  status,
+  message,
+}: ErrorProps & { readonly capabilities: Capabilities<AppInertia> }) {
   return (
     <Small title={`Error ${String(status)}`}>
       <span className="wrap-anywhere">{message}</span>

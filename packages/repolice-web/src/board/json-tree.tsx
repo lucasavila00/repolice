@@ -18,7 +18,15 @@ function Leaf({ value }: { readonly value: unknown }) {
   return <span className="whitespace-pre-wrap text-kumo-success">{value}</span>;
 }
 
-function Node({ name, value, isFirst }: { readonly name?: string; readonly value: unknown; readonly isFirst?: true }) {
+function Node({
+  name,
+  value,
+  isFirst,
+}: {
+  readonly name?: string | null | undefined;
+  readonly value: unknown;
+  readonly isFirst?: true | null | undefined;
+}) {
   const label = name != null && <span className="text-kumo-subtle">{name}: </span>;
   const items = typeof value === "object" && value != null ? Object.entries(value) : null;
   const [open, close] = Array.isArray(value) ? ["[", "]"] : ["{", "}"];
