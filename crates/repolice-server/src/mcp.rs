@@ -66,14 +66,14 @@ pub struct Tools {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PushInput {
-    /// The repository on GitHub: <owner>/<name>.
+    /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct TakeInput {
-    /// The repository on GitHub: <owner>/<name>.
+    /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
     /// Only tasks of this kind. suspect: find places, for a cheap model. review: check the reports of these places, for a strong model. With none, the next task of each kind.
     kind: Option<Kind>,
@@ -82,7 +82,7 @@ struct TakeInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ReportsInput {
-    /// The repository on GitHub: <owner>/<name>.
+    /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
     /// Only the reports of this package: its folder in the repository. With none, all.
     package: Option<String>,
