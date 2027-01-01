@@ -11,8 +11,6 @@ It is like an issue tracker with a filter:
 
 What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing. Only a new investigation closes a report: after you corrected the code, or after you wrote in your repository why the code is right as it is, which is a judgement ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)).
 
-**Not yet:** today the second step still opens a pull request or an issue, and one wrong report stops its rule. [#20](https://github.com/lucasavila00/repolice/issues/20) changes this.
-
 repolice calls no model and starts no agent.
 
 ## Put it in your repository
@@ -38,12 +36,25 @@ Say this to your AI, in a checkout of the repository:
 | "Push the checks of this repository to repolice" | The AI runs `repolice push`. Each rule and package that changed is a new task |
 | "Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI searches for places that break a rule. A cheap model is enough |
 | "Do the review tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI checks each report. Use a strong model |
+| "Show me the checked reports of repolice for `<owner>/<name>`" | The AI lists the result |
 
 The AI needs the program `repolice` only for the first one. It needs git and Rust:
 
 ```sh
 cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli
 ```
+
+## When a report is right, and you do not want to correct it
+
+Write a judgement in the file `repolice-judgements.md` of the package, and push it to the main branch. It is free text: name the rule, quote the line, and say why the code is right as it is.
+
+```md
+## the-role-decides: `pub fn first(list: &[Item]) -> &Item {`
+
+Only the parser calls it, and a list of the parser always has an item.
+```
+
+The next check of the package reads it, and closes the report when the reason is good. A correction needs no judgement.
 
 ## Run a server
 

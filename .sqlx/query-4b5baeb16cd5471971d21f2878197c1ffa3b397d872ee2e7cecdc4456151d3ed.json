@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO outcomes (place, kind, value) VALUES ($1, $2, $3)",
+  "query": "UPDATE reports SET state = $2, why = $3, reviewed_at = now() WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -12,5 +12,5 @@
     },
     "nullable": []
   },
-  "hash": "6130210a5e82ebb762dd3d11cd5a204916a0ad2e74567a504c946a866159f1db"
+  "hash": "4b5baeb16cd5471971d21f2878197c1ffa3b397d872ee2e7cecdc4456151d3ed"
 }

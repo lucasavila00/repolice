@@ -1,50 +1,35 @@
 # Review
 
-repolice is a linter. Its rules are free-form text, so a model does the matching. A cheap model gave places of one package that can break a rule. You check each place, and do what the table says:
+repolice is a linter. Its rules are free-form text, so a model does the matching. A cheap model gave places of one package that can break a rule. Each one is a report. You say for each report if it is right. **You correct nothing:** change no file, and write no pull request and no issue.
 
-| What you find | What you do |
+The lines above this text name the rule (a file), the package (a folder), the commit, the judgements and the reports. Read the files of that commit.
+
+| What you find | Your outcome |
 | --- | --- |
-| It is real: the code breaks the rule. The correction is small | Correct the code in your pull request |
-| It is real, and the correction is much work, or needs a decision that you cannot make | Write an issue. The issue is a report: the correction can come later |
-| It is wrong: the code does not break the rule | **repolice has a defect.** Say why in your answer |
+| The code breaks the rule | `right`: what shows it |
+| The code does not break the rule, and never did | `wrong`: what the code does, and which sentence of the rule let the report through |
+| The report was right, and is not now: somebody corrected the code | `closed`: what changed |
+| The code breaks the rule, and a judgement says well why it is right as it is | `closed`: the judgement, in one sentence |
+| Another report of the task has the same cause | `closed`: the line of the other report. Keep the report whose line is in the code now |
 
-A real place is real also when no person sees a difference in the product, when the correction is hard, or when it adds code. It is never `wrong`.
+A report is right also when no person sees a difference in the product, when the correction is hard, or when it adds code. It is never `wrong` for such a reason.
 
-The lines above this text name the rule (a file), the package (a folder), the commit of the check, and the places. Work in your own branch and worktree, from the newest main branch.
+**Each step costs the same as all your steps before it.** So read only what you need. Put searches that do not depend on each other in one command.
 
-**Each step costs the same as all your steps before it.** So read only what you need: not the code of `repolice`, no history of git. Put searches that do not depend on each other in one command. Run the tests of the packages that you change one time, when the correction is ready. Do not run the full checks yourself, such as `pnpm check:static`: the push runs them.
-
-1. Read the rule, all the places together, and the code around them. One problem can have many places: make one correction for it. The `fact` of a place can be wrong: check it in the code.
-2. Before you change code, show that the place is real:
-
-   | The place is about | What shows it | Where it goes |
-   | --- | --- | --- |
-   | What the program does | A test that fails now, for this reason. What it expects must be written down today: in a doc, in the reference of the API or in another test | It stays in the pull request |
-   | What a package has | The list of the files that use the thing, from a search | The text of the pull request |
-
-3. Correct a real place, or report it.
-   - Correct the class of the bug, and not only the line. Change the code: delete, move, make private, or give another form. Never change only a text about the code. Then change the README, to say what the code is now.
-   - **A correction never removes a feature.** When you must change what an existing test expects, or a person then sees or hears something else that no doc asks for, do not correct the place: report it.
-4. Commit the corrections and the tests, and open one pull request.
-5. Send your answer with the tool `done` and the ticket: one outcome for each place, in the order of the places. When it refuses the answer, it says why.
+1. Read the rule, all the reports together, and the code around them.
+2. Read the judgements. The repository writes there why some code is right as it is. The file is free text, and can be missing. A judgement is good when its reason is true in the code now and is about this report. "We do not want to correct it" with no reason is not good: the report stays `right`, and you say why the judgement is not good.
+3. Check the `fact` of each report in the code: it can be wrong.
+   - For what the program does: find the input and follow it through the code, or run it. A test that you write for this is not for the repository.
+   - For what a package has: search the files that use the thing.
+4. A report with the state `right` or `closed` had a review before, and `why` is what it said. Look at the code again. When the line is gone, search for its problem in the package: with the same problem at another place, the report is still right. That nobody found it again is no proof.
+5. Send your answer with the tool `done` and the ticket: one outcome for each report, in the order of the reports. When it refuses the answer, it says why.
 
    ```json
    { "outcomes": [
-     { "pull_request": "https://github.com/…/pull/12" },
-     { "issue": "https://github.com/…/issues/13" },
-     { "wrong": "<what the code does, and which sentence of the rule let the place through>" }
+     { "right": "`first(&[])` panics: `list[0]` has no check, and `render` calls it with the list of the author." },
+     { "wrong": "The list always has an item: `parse` refuses an empty one. The sentence \"A function never panics\" let it through." },
+     { "closed": "`first` gives an `Option` now." }
    ] }
    ```
 
-   A place whose code is gone from the main branch is corrected: give the link of the pull request that did it.
-
-## The text of a pull request or an issue
-
-Write it for a person who does not know this code and does not know repolice:
-
-- The first sentence says what it is: a bug, and what a person sees, or a code cleanup, and that the product does not change.
-- Then say in one sentence what each package or part is that you name.
-- Then **Before:** and **Now:** (in an issue, **Now:** and **Expected:**), with one real example, such as the text of an error.
-- At most 15 lines. No list of searches, no number of a place, no name of a rule.
-
-For example: "This is a code cleanup. The videos do not change. `aula-mobject` has the objects of a video. `aula-scene` records what they draw. **Now:** `aula-scene` keeps its recording of a loop in a field of `aula-mobject`. **Expected:** `aula-scene` keeps it itself, and the field is gone."
+Write each text for a person who does not know this code: one to three sentences, with one real example when there is one.
