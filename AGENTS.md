@@ -28,7 +28,7 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | The bad idea | What we do |
 | --- | --- |
 | The table of the queue has columns for rules, packages or kinds of tasks. | `job-queue` is like BullMQ: a name, a key and JSON. What a task means is in `repolice-server`, which is built on it. |
-| The server reads git in its first version. | `repolice push` finds the checks on a computer. The server does it later, with the same code (#11). |
+| The server of repolice reads git, now or later. | `repolice push` finds the checks on a computer. Later, a separate program does it, with the same code (#5, [ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | A second way to do a thing that we have, such as a sign-in only for the command. | Use what is there: an AI that has MCP gets a URL for the command. |
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
