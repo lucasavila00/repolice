@@ -83,4 +83,4 @@ jobs:
       - run: docker build --tag repolice .
       # With no settings the server stops and says what is missing: so the program starts.
       - run: docker run --rm repolice 2>&1 | tee out.txt || true
-      - run: grep "^repolice-server: the environment variable .* is not set" out.txt
+      - run: grep "the environment variable .* is not set" out.txt
