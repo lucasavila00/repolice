@@ -122,7 +122,8 @@ Open http://localhost:8787, and sign in as `dev@example.com` with the password `
 | --- | --- |
 | [`crates/repolice-core`](crates/repolice-core/README.md) | The decisions: which work is left, and if an answer is good. No files and no other programs |
 | [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice`: git, the workspaces and the files |
-| [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the queue in Postgres, MCP, the sign-in and the page |
+| [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the page |
+| [`crates/job-queue`](crates/job-queue/README.md) | A job queue in Postgres, which knows nothing of repolice |
 | [`crates/repolice-cli/prompts`](crates/repolice-cli/prompts) | The prompts. They are a part of the program |
 
 Install Rust with [rustup](https://rustup.rs), [pnpm](https://pnpm.io) (a test uses it) and `cargo install cargo-rdme`. CI runs these checks:

@@ -19,8 +19,8 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 
 use crate::answer::Failure;
+use crate::checks::{self, Answer, Check, Kind, Taken, Task};
 use crate::config::Origin;
-use crate::queue::{self, Answer, Check, Kind, Taken};
 use crate::sign_in::Person;
 
 pub type Service = StreamableHttpService<Tools, NeverSessionManager>;
@@ -76,6 +76,15 @@ struct DoneInput {
     answer: Answer,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FailInput {
+    /// The ticket that take gave.
+    ticket: String,
+    /// Why you cannot do the task.
+    why: String,
+}
+
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -101,6 +110,10 @@ impl ServerHandler for Tools {
                 "done",
                 "Saves the answer of a task, or says what is wrong with its form: then nothing is saved, and you can send it again.",
             ),
+            tool::<FailInput>(
+                "fail",
+                "Gives a task back when you cannot do it, so that another AI can take it now.",
+            ),
         ]))
     }
 
@@ -117,6 +130,7 @@ impl ServerHandler for Tools {
             "push" => self.push(input).await,
             "take" => self.take(input, person).await,
             "done" => self.done(input).await,
+            "fail" => self.fail(input).await,
             name => return Err(ErrorData::invalid_params(format!("no tool {name}"), None)),
         };
         let answer = answer.map_err(|failure| {
@@ -148,7 +162,7 @@ impl Tools {
             Ok(input) => input,
             Err(why) => return Ok(Err(why)),
         };
-        let added = queue::push(&self.database, &repository, &commit, &checks).await?;
+        let added = checks::push(&self.database, &repository, &commit, &checks).await?;
         Ok(Ok(format!("{added} new tasks of {} checks.", checks.len())))
     }
 
@@ -157,7 +171,7 @@ impl Tools {
             Ok(input) => input,
             Err(why) => return Ok(Err(why)),
         };
-        let task = queue::take(&self.database, &repository, kind, &person.email).await?;
+        let task = checks::take(&self.database, &repository, kind, &person.email).await?;
         Ok(Ok(match task {
             Some(task) => told(&repository, &task)?,
             None => format!("The queue has no task for {repository} now."),
@@ -166,7 +180,20 @@ impl Tools {
 
     async fn done(&self, input: Map<String, Value>) -> Told {
         match read(input) {
-            Ok(DoneInput { ticket, answer }) => queue::done(&self.database, &ticket, answer).await,
+            Ok(DoneInput { ticket, answer }) => {
+                let saved = checks::done(&self.database, &ticket, &answer).await?;
+                Ok(saved.map(|()| "Saved.".to_owned()))
+            }
+            Err(why) => Ok(Err(why)),
+        }
+    }
+
+    async fn fail(&self, input: Map<String, Value>) -> Told {
+        match read(input) {
+            Ok(FailInput { ticket, why }) => {
+                let ended = checks::fail(&self.database, &ticket, &why).await?;
+                Ok(ended.map(|()| "The task is free for another AI.".to_owned()))
+            }
             Err(why) => Ok(Err(why)),
         }
     }
@@ -174,7 +201,8 @@ impl Tools {
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
-    let Taken { kind, ticket, rule, package, commit, places } = task;
+    let Taken { kind, ticket, task: Task { commit, check, .. }, places } = task;
+    let Check { rule, package, .. } = check;
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
          Rule: repolice/rules/{rule}.md\nPackage: {package}\n"

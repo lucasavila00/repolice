@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET finished_at = now(), result = $2, error = NULL\n           WHERE lock_token = $1 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f6926b68b5ff35cd8068f98600f0679abc480b893cd1b3791e184a5ca1f15fcb"
+}

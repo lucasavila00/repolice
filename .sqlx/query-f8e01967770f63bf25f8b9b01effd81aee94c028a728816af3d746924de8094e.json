@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, repository, kind, rule, package, taken_by, taken_at, done_at,\n             places AS \"places: Json<Vec<Place>>\", answer AS \"answer: Json<Answer>\"\n           FROM tasks ORDER BY done_at DESC NULLS FIRST, taken_at DESC NULLS LAST, id LIMIT 200",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, locked_by, locked_until, finished_at, result, error\n             FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,113 +9,126 @@
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "tasks",
+            "table": "jobs",
             "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "repository",
+        "name": "queue",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "repository"
+            "table": "jobs",
+            "name": "queue"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "kind",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "kind"
+            "table": "jobs",
+            "name": "name"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "rule",
+        "name": "group",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "rule"
+            "table": "jobs",
+            "name": "group"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "package",
-        "type_info": "Text",
+        "name": "data",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "package"
+            "table": "jobs",
+            "name": "data"
           }
         }
       },
       {
         "ordinal": 5,
-        "name": "taken_by",
+        "name": "lock_token",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "taken_by"
+            "table": "jobs",
+            "name": "lock_token"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "taken_at",
-        "type_info": "Timestamptz",
+        "name": "locked_by",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "taken_at"
+            "table": "jobs",
+            "name": "locked_by"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "done_at",
+        "name": "locked_until",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "done_at"
+            "table": "jobs",
+            "name": "locked_until"
           }
         }
       },
       {
         "ordinal": 8,
-        "name": "places: Json<Vec<Place>>",
-        "type_info": "Jsonb",
+        "name": "finished_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "places"
+            "table": "jobs",
+            "name": "finished_at"
           }
         }
       },
       {
         "ordinal": 9,
-        "name": "answer: Json<Answer>",
+        "name": "result",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "answer"
+            "table": "jobs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "error"
           }
         }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
       false,
@@ -127,8 +140,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "66b56ad184a79f8d0375c9eea16c8ebcd53419b5ccf9ad9a423018e6b6b609bb"
+  "hash": "f8e01967770f63bf25f8b9b01effd81aee94c028a728816af3d746924de8094e"
 }

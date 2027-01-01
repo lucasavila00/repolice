@@ -5,11 +5,13 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
+use chrono::Utc;
 use maud::{DOCTYPE, Html, html};
 
 use crate::answer::Failure;
+use crate::checks::{self, Answer, Outcome, Row};
 use crate::paths::{AUTHORIZE, MCP};
-use crate::queue::{self, Answer, Outcome, Row};
+
 use crate::server::Server;
 use crate::sign_in::Renewed;
 
@@ -85,7 +87,7 @@ pub async fn home(
             return Ok(say(StatusCode::SERVICE_UNAVAILABLE, &server.try_again().to_string()));
         }
     };
-    let rows = queue::newest(&server.database).await?;
+    let rows = checks::newest(&server.database).await?;
     let mcp = format!("{}{MCP}", server.config.app_url.url);
     let content = html! {
         header {
@@ -113,28 +115,25 @@ pub async fn home(
     Ok(page("The queue · repolice", &content))
 }
 
-fn task(row: &Row) -> Html {
-    let places = row.places.as_deref();
+fn task(Row { job, task, answer }: &Row) -> Html {
+    let now = Utc::now();
     html! { tr {
-        td { (row.kind) " " span.quiet { "#" (row.id) " " (row.repository) } }
-        td { (row.rule) }
-        td { (row.package) }
+        td { (job.name) " " span.quiet { "#" (job.id) " " (job.queue) } }
+        td { (task.check.rule) }
+        td { (task.check.package) }
         td {
-            @match (row.answer.as_deref(), &row.taken_by, row.taken_at) {
+            @match (answer, &job.locked_by, job.locked_until) {
                 (Some(Answer::Places(places)), ..) => { "done: " (places.len()) " places" }
                 (Some(Answer::Outcomes(outcomes)), ..) => { ul { @for outcome in outcomes {
                     li { (ended(outcome)) }
                 } } }
-                (None, Some(person), Some(at)) => {
-                    "taken by " (person) " " span.quiet { (at.format("%Y-%m-%d %H:%M UTC")) }
+                _ if job.finished_at.is_some() => { strong { "failed" } }
+                (None, Some(person), Some(until)) if until > now => {
+                    "taken by " (person) " " span.quiet { "until " (until.format("%Y-%m-%d %H:%M UTC")) }
                 }
-                _ => { "waiting" }
+                _ => { "waiting" @if !task.places.is_empty() { ": " (task.places.len()) " places" } }
             }
-            @if row.done_at.is_none() && let Some(places) = places {
-                details { summary { (places.len()) " places" } ul { @for place in places {
-                    li { code { (place.file) } ": " (place.fact) }
-                } } }
-            }
+            @if let Some(error) = &job.error { p.quiet { "The last attempt: " (error) } }
         }
     } }
 }
