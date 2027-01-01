@@ -16,6 +16,15 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env: { POSTGRES_PASSWORD: dev }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready --host=127.0.0.1" --health-interval 2s --health-retries 30
+    env:
+      # The build reads the queries of `.sqlx`. Only the tests use the database.
+      SQLX_OFFLINE: "true"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # A test makes a workspace of pnpm.
@@ -29,8 +38,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+        env:
+          DATABASE_URL: postgres://postgres:dev@localhost:5432/postgres
       # The README of a crate comes from its crate doc.
       - run: cargo rdme --check
         working-directory: crates/repolice-core
       - run: cargo rdme --check
         working-directory: crates/repolice-cli
+      - run: cargo rdme --check
+        working-directory: crates/repolice-server

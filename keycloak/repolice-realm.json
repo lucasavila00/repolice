@@ -1,0 +1,37 @@
+{
+  "realm": "repolice",
+  "displayName": "repolice",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "registrationEmailAsUsername": true,
+  "bruteForceProtected": true,
+  "clients": [
+    {
+      "clientId": "repolice",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["${APP_URL}/callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${APP_URL}/"
+      },
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OIDC_CLIENT_SECRET}"
+    }
+  ],
+  "users": [
+    {
+      "username": "dev@example.com",
+      "email": "dev@example.com",
+      "emailVerified": true,
+      "firstName": "Dev",
+      "lastName": "Eloper",
+      "enabled": true,
+      "realmRoles": ["default-roles-repolice"],
+      "credentials": [{ "type": "password", "value": "dev", "temporary": false }]
+    }
+  ]
+}

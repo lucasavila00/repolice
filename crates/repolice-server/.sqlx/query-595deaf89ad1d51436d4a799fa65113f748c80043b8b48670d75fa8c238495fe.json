@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tasks SET ticket = $1, taken_at = now(), taken_by = $2\n             WHERE id = (\n               SELECT id FROM tasks AS task\n                 WHERE repository = $3 AND kind = COALESCE($4, kind) AND done_at IS NULL\n                   AND (taken_at IS NULL OR taken_at < now() - interval '2 hours')\n                   AND NOT EXISTS (\n                     SELECT FROM tasks AS wrong\n                       WHERE wrong.repository = task.repository AND wrong.rule = task.rule\n                         AND wrong.rule_hash = task.rule_hash\n                         AND wrong.answer @? '$.outcomes[*].wrong')\n                 ORDER BY kind, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING kind, ticket AS \"ticket!\", rule, package, commit, places AS \"places: Json<Vec<Place>>\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ticket!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "ticket"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "rule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "rule"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "package",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "package"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "commit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "commit"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "places: Json<Vec<Place>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "places"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "595deaf89ad1d51436d4a799fa65113f748c80043b8b48670d75fa8c238495fe"
+}
