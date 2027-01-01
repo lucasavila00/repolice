@@ -17,12 +17,12 @@ A job of each kind can add new jobs.
 
 **To get the next job, there is one function, and it has two sources inside:**
 
-- **A cron function.** When its time came, the queue makes an event for it. The event is not saved in the table.
+- **A cron function.** When its sleep ended, the queue makes an event for it. The event is not saved in the table.
 - **The table in Postgres**, with the jobs that somebody added.
 
 So a worker asks the queue for work, and does not know from which source it came. We write this in `job-queue`: our table is enough, and we do not use BullMQ.
 
-The first cron function is the **sensor**. It comes each minute, and one runs at a time. It looks at what changed, adds the large jobs, and ends: for each repository, it fetches the main branch, finds the checks with the same code as `repolice push`, and adds the `suspect` jobs. Then agents do them.
+The first cron function is the **sensor**. It runs, sleeps 1 minute after its end, and runs again. So two never run at the same time, and a slow run only makes the next one later. It looks at what changed, adds the large jobs, and ends: for each repository, it fetches the main branch, finds the checks with the same code as `repolice push`, and adds the `suspect` jobs. Then agents do them.
 
 `repolice push` stays, for a repository that has no sensor.
 
