@@ -10,8 +10,10 @@ Date: 2027-01-01. Status: accepted. The code does not do this yet: [#20](https:/
 
 **Only a new investigation closes a report.** No person and no agent closes one directly. There are two reasons for a new investigation:
 
-- **The code changed.** The investigation looks at the open reports of this package again, and closes those that are not true now.
-- **The repository has an answer to the report.** This is how to close a report and not correct it. The answer is a text in the git of the repository, and says why the code is right as it is. The investigation reads it, and closes the report when the answer is good.
+- **The code changed**, for example with a correction. This needs no other text. The investigation looks at the open reports of this package again, and closes those that are not true now.
+- **The repository has a judgement of the report.** This is how to close a report and not correct it. A judgement is a text that says why the code is right as it is. The investigation reads it, and closes the report when the judgement is good.
+
+**The repository that uses repolice has two things in its git: its rules and its judgements.** The reports are in the database of repolice.
 
 ## Why
 
@@ -24,5 +26,5 @@ Date: 2027-01-01. Status: accepted. The code does not do this yet: [#20](https:/
 - The answer of a review task is right or wrong, with the reason. It has no link.
 - Any agent can read the checked reports, and do what its person wants with them.
 - There is no tool and no button to close a report.
-- An answer is in git, so a pull request shows it, and people can discuss it there.
+- A judgement is in git, so a pull request shows it, and people can discuss it there.
 - A report that no investigation closed stays open.
