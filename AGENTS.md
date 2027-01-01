@@ -1,6 +1,6 @@
 # Repository instructions
 
-This file is for who works on repolice. [README.md](README.md) says what repolice is, and the README of each crate says what it refuses.
+This file is for who works on repolice. [README.md](README.md) says what repolice is, and the README of each crate says what it refuses. A decision is in an ADR (`docs/adr/`).
 
 ## repolice is a library, not a coordinator
 
@@ -32,6 +32,7 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | A second way to do a thing that we have, such as a sign-in only for the command. | Use what is there: an AI that has MCP gets a URL for the command. |
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
+| Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
 | A release of repolice restarts aula-cloud, which is on the same VM. | Only the containers of repolice restart. |
 
 ## How to work
