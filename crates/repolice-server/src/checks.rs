@@ -21,7 +21,7 @@ use crate::answer::Failure;
 const LOCK: Duration = Duration::from_secs(2 * 3600);
 const SAVED: &str = "Saved.";
 const OLD: &str = "Your task has its end, but the rule or the package changed while you did it. A newer task does the check again, so your answer changed no report.";
-const NO_TICKET: &str = "No open task has this ticket: it has an end, or another AI took it after two hours. Call take for the next one.";
+const NO_TICKET: &str = "No open task has this ticket: it has an end, or it went back to the queue, or another AI took it after two hours. Call take for the next one.";
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -390,6 +390,11 @@ pub async fn fail(
 ) -> Result<Result<(), String>, Failure> {
     let is_open = job_queue::fail(&mut *database.acquire().await?, ticket, why).await?;
     Ok(if is_open { Ok(()) } else { Err(NO_TICKET.to_owned()) })
+}
+
+/// Puts the task `number` of a cancelled agent back in the queue. `false`: no AI has it now.
+pub async fn release(database: &PgPool, repository: &str, number: i64) -> Result<bool, Failure> {
+    Ok(job_queue::release(&mut *database.acquire().await?, repository, number).await?)
 }
 
 /// Checks the form of an answer. `asked` is the number of reports of a review task, and 0 for a suspect task.

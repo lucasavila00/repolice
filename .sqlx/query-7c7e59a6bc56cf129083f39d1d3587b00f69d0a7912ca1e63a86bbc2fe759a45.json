@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET lock_token = NULL, locked_until = NULL, attempts = attempts - 1\n           WHERE queue = $1 AND id = $2 AND finished_at IS NULL AND locked_until > now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7c7e59a6bc56cf129083f39d1d3587b00f69d0a7912ca1e63a86bbc2fe759a45"
+}

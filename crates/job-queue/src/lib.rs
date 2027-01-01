@@ -15,6 +15,7 @@
 //! | `take` | It locks the next job for a worker. A lock that ended frees its job |
 //! | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
+//! | `release` | It frees the job of a worker that was cancelled. This is no failure, and no attempt |
 //! | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
 //! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
@@ -156,6 +157,17 @@ pub async fn fail(db: &mut PgConnection, token: &str, error: &str) -> sqlx::Resu
         MOST_FAILURES,
     );
     Ok(ended.execute(db).await?.rows_affected() > 0)
+}
+
+/// Frees the job `id`, whose worker was cancelled: its lock ends, and this attempt does not count. `false`: no worker has it.
+pub async fn release(db: &mut PgConnection, queue: &str, id: i64) -> sqlx::Result<bool> {
+    let freed = sqlx::query!(
+        "UPDATE jobs SET lock_token = NULL, locked_until = NULL, attempts = attempts - 1
+           WHERE queue = $1 AND id = $2 AND finished_at IS NULL AND locked_until > now()",
+        queue,
+        id,
+    );
+    Ok(freed.execute(db).await?.rows_affected() > 0)
 }
 
 /// The jobs with this name that have no end: those that wait, the paused ones, and those that a worker has.
