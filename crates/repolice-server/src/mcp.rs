@@ -16,11 +16,11 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::answer::Failure;
-use crate::checks::{self, Answer, Kind, Taken, Task};
+use crate::checks::{self, Answer, Kind, Report, Taken, Task};
 use crate::config::Config;
 use crate::push;
 use crate::sign_in::Person;
@@ -131,7 +131,7 @@ impl ServerHandler for Tools {
         Ok(ListToolsResult::with_all_items(vec![
             tool::<PushInput>(
                 "push",
-                "Gives the command that adds the checks of a repository to the queue. You run it in a checkout of the repository. A check that the queue had before is not added again.",
+                "Gives the command that adds the checks of a repository to the queue. You run it in a checkout of the repository. A check that the queue had before is not added again, but a package that did not change for three hours gets one check of all its code after the checks of its changes.",
             ),
             tool::<TakeInput>(
                 "take",
@@ -276,14 +276,23 @@ impl Tools {
 }
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
-fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
-    let Taken { kind, ticket, task: Task { commit, check, before, .. }, reports } = task;
+pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
+    let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports } = task;
     let Check { rule, package, .. } = check;
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
          Rule: repolice/rules/{rule}.md\nPackage: {package}\n"
     );
     if *kind == Kind::Suspect {
+        if let Some(base) = base {
+            let place = |report: &Report| json!({ "file": report.file, "code": report.code, "rule": report.sentence });
+            let known =
+                serde_json::to_string_pretty(&reports.iter().map(place).collect::<Vec<_>>())?;
+            text += &format!(
+                "Before: {base}\nDifference: git diff {base} {commit} -- {package}\nOpen reports:\n{known}\n\n{}",
+                include_str!("../prompts/difference.md"),
+            );
+        }
         return Ok(format!("{text}\n{}", include_str!("../prompts/suspect.md")));
     }
     let reports = serde_json::to_string_pretty(reports)?;
