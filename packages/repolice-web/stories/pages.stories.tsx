@@ -19,9 +19,9 @@ const MCP = "https://repolice.example.com/mcp";
 const open = ["right", "initial"] as const;
 
 const HOME = [
-  { name: "acme/shop", isPaused: true, openTasks: 12 },
-  { name: aula, isPaused: false, openTasks: 87 },
-  { name: "acme/website", isPaused: false, openTasks: 31 },
+  { name: "acme/shop", isPaused: true, needLook: 9, openTasks: 3 },
+  { name: aula, isPaused: false, needLook: 84, openTasks: 11 },
+  { name: "acme/website", isPaused: false, needLook: 0, openTasks: 31 },
 ];
 export const Home: Story = {
   render: () => <PageStory page={pages.Home} props={{ email, list: HOME, sums: sums([...SHOP, ...REPORTS]) }} />,
@@ -79,7 +79,9 @@ export const ReportChecked: Story = report("right");
 export const ReportNotReviewed: Story = report("initial");
 export const ReportWrong: Story = report("wrong");
 export const Queue: Story = {
-  render: () => <PageStory page={pages.Queue} props={{ ...shared, board: BOARD, look: { queue: aula } }} />,
+  render: () => (
+    <PageStory page={pages.Queue} props={{ ...shared, needLook: 84, board: BOARD, look: { queue: aula } }} />
+  ),
 };
 export const Connect: Story = {
   render: () => <PageStory page={pages.Connect} props={{ ...shared, mcp: MCP, of }} />,

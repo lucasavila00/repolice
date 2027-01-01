@@ -20,6 +20,7 @@ use url::{Url, form_urlencoded};
 
 use self::routes::Handlers;
 use crate::answer::Failure;
+use crate::checks;
 use crate::paths::MCP;
 use crate::reports::{self, Find, Finding, List, Of, Sum};
 use crate::server::Server;
@@ -80,6 +81,9 @@ pub struct Repository {
     name: String,
     /// If a person stopped its queue.
     is_paused: bool,
+    /// The checks that still need a look. Each look is a task that an AI gets when it asks.
+    #[ts(type = "number")]
+    need_look: i64,
     /// The tasks that have no end.
     #[ts(type = "number")]
     open_tasks: i64,
@@ -98,12 +102,12 @@ pub struct SignOut {}
 
 /// The page component and its props.
 macro_rules! components {
-    ($($name:literal: $(#[$docs:meta])* $props:ident { $($field:ident: $type:ty,)* })*) => {
+    ($($name:literal: $(#[$docs:meta])* $props:ident { $($(#[$of:meta])* $field:ident: $type:ty,)* })*) => {
         $(
             $(#[$docs])*
             #[derive(Serialize, TS)]
             #[serde(rename_all = "camelCase")]
-            pub struct $props { $(pub $field: $type,)* }
+            pub struct $props { $($(#[$of])* pub $field: $type,)* }
 
             impl Props for $props {
                 const COMPONENT: &str = $name;
@@ -119,7 +123,9 @@ macro_rules! components {
 
 components! {
     "Home": HomeProps { email: String, list: Vec<Repository>, sums: Vec<Sum>, }
-    "Queue": QueueProps { email: String, repositories: Vec<String>, board: Board, look: Look, }
+    "Queue":
+        /// `need_look`: the checks that still need a look. No job waits for them.
+        QueueProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, board: Board, look: Look, }
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
     "Overview": OverviewProps { email: String, repositories: Vec<String>, sums: Vec<Sum>, of: Of, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
@@ -220,9 +226,8 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
 
 /// The names of the repositories: each one has its own queue.
 async fn repositories(server: &Server) -> Result<Vec<String>, Reply> {
-    let db = &mut *server.database.acquire().await?;
-    let queues = view::queues(db, &Filter::default()).await?;
-    Ok(queues.into_iter().map(|queue| queue.name).collect())
+    let all = checks::repositories(&server.database).await?;
+    Ok(all.into_iter().map(|(name, _)| name).collect())
 }
 
 /// A page is of one repository. With none, the person chooses one on the home.
@@ -239,20 +244,21 @@ async fn home(
     (): (),
 ) -> Result<HomeProps, Reply> {
     let db = &mut *server.database.acquire().await?;
-    let queues = view::queues(db, &Filter::default()).await?;
-    if let [one] = &queues[..] {
+    let all = checks::repositories(&server.database).await?;
+    if let [(one, _)] = &all[..] {
         let mut query = form_urlencoded::Serializer::new(String::new());
-        let query = query.append_pair("repository", &one.name).finish();
+        let query = query.append_pair("repository", one).finish();
         return Err(redirect(format!("/overview?{query}")));
     }
     let mut list = Vec::new();
-    for view::Queue { name, is_paused } in queues {
+    for (name, need_look) in all {
+        let is_paused = job_queue::is_paused(db, &name).await?;
         let filter = Filter { queue: Some(name.clone()), ..Filter::default() };
         let counts = view::counts(db, &filter).await?;
         let is_open = |state: State| !matches!(state, State::Completed | State::Failed);
         let open_tasks =
             counts.iter().filter(|(state, _)| is_open(*state)).map(|(_, count)| count).sum();
-        list.push(Repository { name, is_paused, open_tasks });
+        list.push(Repository { name, is_paused, need_look, open_tasks });
     }
     let sums = reports::sums(&server.database, None, None).await?;
     Ok(HomeProps { email: person.email, list, sums })
@@ -267,9 +273,12 @@ async fn queue(
     look: Look,
 ) -> Result<QueueProps, Reply> {
     need(look.queue.as_ref())?;
-    let repositories = repositories(&server).await?;
+    let all = checks::repositories(&server.database).await?;
+    let need = all.iter().find(|(name, _)| Some(name) == look.queue.as_ref());
+    let need_look = need.map_or(0, |(_, need)| *need);
+    let repositories = all.into_iter().map(|(name, _)| name).collect();
     let board = job_queue_board::board(&mut *server.database.acquire().await?, &look).await?;
-    Ok(QueueProps { email: person.email, repositories, board, look })
+    Ok(QueueProps { email: person.email, repositories, need_look, board, look })
 }
 
 /// `/jobs/<number>`: a job of the queue.

@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT commit, rule, package, rule_hash, package_hash, changed_at, looked_by, is_full\n           FROM checks WHERE repository = $1 ORDER BY rule, package",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "commit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "commit"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "rule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "rule"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "package",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "package"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rule_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "rule_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "package_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "package_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "changed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "changed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "looked_by",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "looked_by"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "is_full",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "is_full"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "cb30d8ff4c9a54cf19a28c6ef24379fcb0cf3376036cb61db1c02c414da877fd"
+}

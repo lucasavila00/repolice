@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET looked_by = DEFAULT, had_difference = DEFAULT, is_full = true\n           WHERE repository = $1 AND had_difference AND cardinality(looked_by) >= $2\n             AND changed_at <= now() - make_interval(hours => $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ad8b8a3b7d315e2e6139dae6f791f3f1d6c1315def38d0c16f25ba46d217f4a"
+}

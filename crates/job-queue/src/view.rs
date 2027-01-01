@@ -151,12 +151,12 @@ pub async fn kinds(db: &mut PgConnection) -> sqlx::Result<Vec<Kind>> {
         .await
 }
 
-/// The queues of a filter that have a job.
+/// The queues that have a job. With a queue in the filter: only this one, also with no job, because a person can stop it before the first one.
 pub async fn queues(db: &mut PgConnection, filter: &Filter) -> sqlx::Result<Vec<Queue>> {
     sqlx::query_as!(
         Queue,
-        r#"SELECT queue AS name, EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = jobs.queue) AS "is_paused!"
-             FROM jobs WHERE $1::TEXT IS NULL OR queue = $1 GROUP BY queue ORDER BY queue"#,
+        r#"SELECT queue AS "name!", EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = jobs.queue) AS "is_paused!"
+             FROM (SELECT queue FROM jobs WHERE $1::TEXT IS NULL UNION SELECT $1 WHERE $1 IS NOT NULL) AS jobs ORDER BY queue"#,
         filter.queue.as_deref(),
     )
     .fetch_all(db)
@@ -185,9 +185,9 @@ pub async fn jobs(
     sqlx::query_as!(
         JobView,
         r#"SELECT id, queue, name, key, "group", priority, job_state(jobs) AS "state!", data, result, error, attempts,
-               locked_by, locked_until, added_at, taken_at, finished_at
+               locked_by, locked_until, added_at, taken_at, job_ended_at(jobs) AS finished_at
              FROM jobs WHERE job_matches(jobs, $1, $2, $3) AND ($4::TEXT IS NULL OR job_state(jobs) = $4)
-             ORDER BY finished_at DESC NULLS FIRST, COALESCE(locked_until > now(), false) DESC, priority DESC, id
+             ORDER BY job_ended_at(jobs) DESC NULLS FIRST, COALESCE(locked_until > now(), false) DESC, priority DESC, id
              OFFSET $5 LIMIT $6"#,
         filter.queue.as_deref(),
         filter.name.as_deref(),
@@ -205,7 +205,7 @@ pub async fn job(db: &mut PgConnection, id: i64) -> sqlx::Result<Option<JobView>
     sqlx::query_as!(
         JobView,
         r#"SELECT id, queue, name, key, "group", priority, job_state(jobs) AS "state!", data, result, error, attempts,
-               locked_by, locked_until, added_at, taken_at, finished_at
+               locked_by, locked_until, added_at, taken_at, job_ended_at(jobs) AS finished_at
              FROM jobs WHERE id = $1"#,
         id,
     )

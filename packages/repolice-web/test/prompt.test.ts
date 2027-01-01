@@ -9,6 +9,7 @@ test("a prompt has each value, and says how to work", () => {
   const text = promptText("suspect", values, " Only crates/. ");
   expect(text).toContain("the suspect tasks of repolice for acme/shop until the queue is empty");
   expect(text).toContain("its own new subagent, at most 4 at the same time");
+  expect(text).toContain("the exact name of the model that the subagent runs on");
   expect(text.endsWith("\n\nOnly crates/.")).toBe(true);
   for (const { work } of WORKS) expect(promptText(work, values, "")).not.toMatch(/undefined|\[object/);
 });

@@ -46,11 +46,12 @@ export function Home({
               <Table.Head className="text-right">Checked</Table.Head>
               <Table.Head className="text-right">Not reviewed</Table.Head>
               <Table.Head className="text-right">Were right</Table.Head>
+              <Table.Head className="text-right">Checks to look at</Table.Head>
               <Table.Head className="text-right">Open tasks</Table.Head>
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {rows.map(({ name, isPaused, openTasks, of }) => {
+            {rows.map(({ name, isPaused, needLook, openTasks, of }) => {
               const percent = rightPercent(of);
               return (
                 <Table.Row key={name}>
@@ -73,6 +74,7 @@ export function Home({
                   <Table.Cell className={NUMBER}>{thousands(of.right)}</Table.Cell>
                   <Table.Cell className={NUMBER}>{thousands(of.initial)}</Table.Cell>
                   <Table.Cell className={NUMBER}>{percent == null ? "–" : `${String(percent)}%`}</Table.Cell>
+                  <Table.Cell className={NUMBER}>{thousands(needLook)}</Table.Cell>
                   <Table.Cell className={NUMBER}>{thousands(openTasks)}</Table.Cell>
                 </Table.Row>
               );

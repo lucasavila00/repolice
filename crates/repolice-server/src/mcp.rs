@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::answer::Failure;
-use crate::checks::{self, Answer, Ended, Kind, Report, Taken, Task};
+use crate::checks::{self, Answer, Ended, Kind, Left, Report, Taken, Task};
 use crate::config::Config;
 use crate::push;
 use crate::sign_in::Person;
@@ -32,8 +32,9 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     the result with done. \
     To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
     more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
-    repolice, do it, send the result with done, and answer with the line that done or take gives for it. That line says how many \
-    tasks still wait: only this tells you that the queue is empty. You call no take and read no code yourself. Start the \
+    repolice, with the exact name of the model that you run on, do it, send the result with done, and answer with the line that \
+    done or take gives for it. That line says what is left: only this tells you that the queue is empty, or that the rest needs \
+    another model. You call no take and read no code yourself. Start the \
     next subagent when one ends, until the person has what they asked for or the queue is empty. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
     To fill the queue: call push, and run the command that it gives. \
@@ -78,7 +79,9 @@ struct PushInput {
 struct TakeInput {
     /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
-    /// Only tasks of this kind. suspect: find places, for a cheap model. review: check the reports of these places, for a cheap model; each one is done two times. decide: the reports on which the two reviews do not agree, for a strong model. With none, the next task of each kind.
+    /// The exact name of the model that you run on, as its provider writes it in the API, with its version. Examples: `deepseek-v4.1-flash-1214`, `claude-opus-5-6`. repolice gives each check to different models, so a wrong name gives you a check that your model did before. Write your own model: a subagent can run on another model than the AI that started it. Write no name of a tool or of an agent, such as `opencode`, and no short name, such as `opus`. What comes before a `/` and after a `:` does not count.
+    model: String,
+    /// Only tasks of this kind. suspect: find places, for a cheap model; different models look at the same check. review: check the reports of these places, for a cheap model; each one is done two times. decide: the reports on which the two reviews do not agree, for a strong model. With none, the next task of each kind.
     kind: Option<Kind>,
 }
 
@@ -132,11 +135,11 @@ impl ServerHandler for Tools {
         Ok(ListToolsResult::with_all_items(vec![
             tool::<PushInput>(
                 "push",
-                "Gives the command that adds the checks of a repository to the queue. You run it in a checkout of the repository. A check that the queue had before is not added again, but a package that did not change for three hours gets one check of all its code after the checks of its changes.",
+                "Gives the command that sends the checks of a repository: each rule and package. You run it in a checkout of the repository. A check whose rule or package changed needs new looks. A package that did not change for three hours needs one more look of each model at all its code, after the looks at its changes.",
             ),
             tool::<TakeInput>(
                 "take",
-                "Gives the next task of a repository, with all that is necessary to do it. Nobody else gets this task for two hours.",
+                "Gives the next task of a repository for your model, with all that is necessary to do it. Nobody else gets this task for two hours.",
             ),
             tool::<DoneInput>(
                 "done",
@@ -144,11 +147,11 @@ impl ServerHandler for Tools {
             ),
             tool::<FailInput>(
                 "fail",
-                "Gives a task back when you cannot do it, so that another AI can take it now.",
+                "Gives a task back when you cannot do it, so that another AI can do the work.",
             ),
             tool::<ReleaseInput>(
                 "release",
-                "Puts a task back in the queue when its agent was cancelled and its ticket is lost. Call it only when the person asks. If the agent still works, its answer is refused. With the ticket, call fail.",
+                "Frees a task when its agent was cancelled and its ticket is lost. Call it only when the person asks. If the agent still works, its answer is refused. With the ticket, call fail.",
             ),
             tool::<ReportsInput>(
                 "reports",
@@ -213,23 +216,26 @@ impl Tools {
     }
 
     async fn take(&self, input: Map<String, Value>, person: &Person) -> Told {
-        let TakeInput { repository, kind } = match read(input) {
+        let TakeInput { repository, model, kind } = match read(input) {
             Ok(input) => input,
             Err(why) => return Ok(Err(why)),
         };
-        let task = checks::take(&self.database, &repository, kind, &person.email).await?;
+        let model = checks::model_name(&model);
+        if model.is_empty() {
+            return Ok(Err(
+                "`model` has no name. Write the exact name of the model that you run on."
+                    .to_owned(),
+            ));
+        }
+        let task = checks::take(&self.database, &repository, kind, &model, &person.email).await?;
         Ok(Ok(match task {
             Some(task) => told(&repository, &task)?,
             None if checks::is_paused(&self.database, &repository).await? => format!(
                 "A person paused the queue of {repository}. Take no more tasks, start no subagent, and tell the person."
             ),
             None => {
-                let kind = kind.map_or("open", Kind::name);
-                let left = checks::left(&mut *self.database.acquire().await?, &repository).await?;
-                format!(
-                    "No {kind} task waits. You did no task. Your last message is this line, and nothing more:\n\n\
-                     NO {kind} TASK. Queue: {left}."
-                )
+                let db = &mut *self.database.acquire().await?;
+                no_task(kind, &model, &checks::left(db, &repository, &model).await?)
             }
         }))
     }
@@ -283,6 +289,21 @@ impl Tools {
             "{count} checked reports are open. {waiting} initial reports wait for a review.\n{list}"
         )))
     }
+}
+
+/// The answer of `take` when it has no task for this model. That another model can do more is not the same as an empty queue.
+pub fn no_task(kind: Option<Kind>, model: &str, Left { need, line }: &Left) -> String {
+    let other = match kind {
+        None | Some(Kind::Suspect) if *need > 0 => format!(
+            " {model} has no more checks to look at, but {need} checks still need a look of another model."
+        ),
+        _ => String::new(),
+    };
+    let kind = kind.map_or("open", Kind::name);
+    format!(
+        "No {kind} task is there for you. You did no task. Your last message is this line, and nothing more:\n\n\
+         NO {kind} TASK.{other} Queue: {line}."
+    )
 }
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.

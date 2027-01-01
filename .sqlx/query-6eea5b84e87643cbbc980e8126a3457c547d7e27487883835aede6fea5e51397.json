@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, result, added_at\n             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NOT NULL\n             ORDER BY id",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NOT NULL\n             ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -79,17 +79,6 @@
             "name": "result"
           }
         }
-      },
-      {
-        "ordinal": 7,
-        "name": "added_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "added_at"
-          }
-        }
       }
     ],
     "parameters": {
@@ -106,9 +95,8 @@
       false,
       false,
       true,
-      true,
-      false
+      true
     ]
   },
-  "hash": "60cdd9cc962af44163e43134f304d133269adf79414eeba788653df2fd7e7978"
+  "hash": "6eea5b84e87643cbbc980e8126a3457c547d7e27487883835aede6fea5e51397"
 }
