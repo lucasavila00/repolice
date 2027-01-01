@@ -2,6 +2,8 @@
 
 repolice is a linter. Its rules are free-form text, so a model does the matching. An example of a rule: "the role of a package decides what is in it".
 
+The rules are the goals of your repository, in files next to its code. You can put as many agents as you want on them.
+
 It checks the packages that changed, one rule and one package at a time. Each check is a task in a queue. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
 
 It is like an issue tracker with a filter:
@@ -23,7 +25,7 @@ The packages are the members of a workspace of cargo, of pnpm, or of the two.
    { "workspaces": ["Cargo.toml", "package.json"], "exclude": ["examples/old"] }
    ```
 
-2. Write each rule in its own file, `repolice/rules/<name>.md`. Say what breaks the rule, which fact shows it, and what does not break the rule. [The rules of aula](https://github.com/lucasavila00/aula/tree/main/repolice/rules) are examples.
+2. Write each rule in its own file, `repolice/rules/<name>.md`: its goal, the questions that an agent answers about the package before it searches, what breaks the rule, and what does not. **[Write a rule](docs/writing-rules.md)** says how, and why agents give weak answers to a naive rule.
 
 3. Connect your AI to the server with MCP. The page of the server has the commands.
 

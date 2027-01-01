@@ -6,7 +6,7 @@ use repolice_core::{Check, Checks};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
-use crate::checks::{self, Answer, Kind, Outcome, Place, Taken, checked, done, fail, take};
+use crate::checks::{self, Answer, Found, Kind, Outcome, Place, Taken, checked, done, fail, take};
 use crate::config::{Config, Origin};
 use crate::push::{self, Key};
 use crate::reports::{self, Find, Verdict};
@@ -29,6 +29,11 @@ fn check(rule: &str, package: &str, hash: &str) -> Check {
         rule_hash: format!("{rule}-{hash}"),
         package_hash: format!("{package}-1"),
     }
+}
+
+fn found(places: Vec<Place>) -> Answer {
+    let (summary, opinion) = ("A list library.".to_owned(), "`first` is the weakest.".to_owned());
+    Answer::Found(Found { summary, opinion, places })
 }
 
 fn place(file: &str) -> Place {
@@ -106,17 +111,21 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
 
     // A wrong form saves nothing.
     let wrong_kind = answer(&database, &list, Answer::Outcomes(vec![])).await;
-    assert_eq!(wrong_kind.unwrap_err(), "A suspect task needs `places`.");
-    let empty = Answer::Places(vec![Place { fact: " ".to_owned(), ..place("a.rs") }]);
+    assert_eq!(wrong_kind.unwrap_err(), "A suspect task needs `found`.");
+    let empty = found(vec![Place { fact: " ".to_owned(), ..place("a.rs") }]);
     assert_eq!(
         answer(&database, &list, empty).await.unwrap_err(),
         "A text of the answer is empty."
     );
 
+    let Answer::Found(no_opinion) = found(vec![]) else { unreachable!() };
+    let no_opinion = Answer::Found(Found { opinion: " ".to_owned(), ..no_opinion });
+    assert!(answer(&database, &list, no_opinion).await.is_err());
+
     let places = vec![place("a.rs"), place("b.rs")];
-    answer(&database, &text, Answer::Places(vec![])).await.unwrap();
-    answer(&database, &list, Answer::Places(places)).await.unwrap();
-    let again = answer(&database, &list, Answer::Places(vec![])).await.unwrap_err();
+    answer(&database, &text, found(vec![])).await.unwrap();
+    answer(&database, &list, found(places)).await.unwrap();
+    let again = answer(&database, &list, found(vec![])).await.unwrap_err();
     assert!(again.starts_with("No open task has this ticket"), "{again}");
 
     assert!(next(&database, Some(Kind::Suspect)).await.is_none());
@@ -159,7 +168,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
 async fn only_a_new_review_closes_a_report(database: PgPool) {
     tables(&database).await;
     // The review after a check of the package with these places.
-    let found = async |package_hash: &str, files: &[&str]| {
+    let reviewed = async |package_hash: &str, files: &[&str]| {
         let package_hash = package_hash.to_owned();
         let check = Check { package_hash, ..check("no-panic", "crates/list", "1") };
         push(&database, SHOP, "c", &[check]).await.unwrap();
@@ -168,20 +177,20 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
         let code = format!("list{}[0]", " ".repeat(files.len()));
         let place = |file: &&str| Place { code: code.clone(), ..place(file) };
         let places = files.iter().map(place).collect();
-        answer(&database, &task, Answer::Places(places)).await.unwrap();
+        answer(&database, &task, found(places)).await.unwrap();
         next(&database, None).await
     };
     let open = async || {
         let reports = checked(&database, SHOP, None).await.unwrap().0;
         reports.into_iter().map(|report| report.file).collect::<Vec<_>>()
     };
-    let review = found("p1", &["a.rs", "b.rs"]).await.unwrap();
+    let review = reviewed("p1", &["a.rs", "b.rs"]).await.unwrap();
     answer(&database, &review, Answer::Outcomes(vec![right(), wrong()])).await.unwrap();
 
     // The wrong one does not come back. The right one has a review again, also when nobody found it.
-    assert_eq!(files(&found("p2", &["b.rs"]).await.unwrap()), ["a.rs"]);
+    assert_eq!(files(&reviewed("p2", &["b.rs"]).await.unwrap()), ["a.rs"]);
     // Nobody did this review. The next one takes its place.
-    let review = found("p3", &["c.rs"]).await.unwrap();
+    let review = reviewed("p3", &["c.rs"]).await.unwrap();
     assert_eq!(files(&review), ["a.rs", "c.rs"]);
     assert_eq!((&*review.reports[0].state, &*review.reports[1].state), ("right", "initial"));
     let closed = Outcome::Closed("It has a check now.".to_owned());
@@ -189,7 +198,7 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
     assert_eq!(open().await, ["c.rs"]);
 
     // The correction went away.
-    let review = found("p4", &["a.rs"]).await.unwrap();
+    let review = reviewed("p4", &["a.rs"]).await.unwrap();
     assert_eq!(files(&review), ["a.rs", "c.rs"]);
     answer(&database, &review, Answer::Outcomes(vec![right(), right()])).await.unwrap();
     assert_eq!(open().await, ["a.rs", "c.rs"]);
@@ -206,12 +215,12 @@ async fn a_new_check_takes_the_place_of_an_old_one(database: PgPool) {
     assert_eq!((&*copy.task.check.rule, &*copy.task.commit), ("no-copy", "c1"));
     let panic = next(&database, None).await.unwrap();
     assert_eq!((&*panic.task.check.rule, &*panic.task.commit), ("no-panic", "c2"));
-    answer(&database, &panic, Answer::Places(vec![place("a.rs")])).await.unwrap();
+    answer(&database, &panic, found(vec![place("a.rs")])).await.unwrap();
 
     // The review waits until the next check has its answer.
     push(&database, SHOP, "c3", &checks("3")).await.unwrap();
     let task = next(&database, Some(Kind::Suspect)).await.unwrap();
-    answer(&database, &task, Answer::Places(vec![place("b.rs")])).await.unwrap();
+    answer(&database, &task, found(vec![place("b.rs")])).await.unwrap();
     let review = next(&database, None).await.unwrap();
     assert_eq!((&*review.task.commit, files(&review)), ("c3", vec!["a.rs", "b.rs"]));
     assert!(next(&database, None).await.is_none());

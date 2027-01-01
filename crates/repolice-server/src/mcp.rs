@@ -36,7 +36,9 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     next subagent when one ends, until the person has what they asked for or the queue is empty. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
     To fill the queue: call push, and run the command that it gives. \
-    To see the result, which is the checked reports: call reports.";
+    To see the result, which is the checked reports: call reports. \
+    Before you write or change a rule (repolice/rules/<name>.md), read \
+    https://github.com/lucasavila00/repolice/blob/main/docs/writing-rules.md: a naive rule finds nothing.";
 
 const INSTALL: &str =
     "cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli";

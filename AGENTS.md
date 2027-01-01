@@ -21,6 +21,10 @@ The AI that gets your message knows nothing of this conversation, and does not c
 
 After some minutes, look at the session: are there subagents, and does the context of the first AI stay small? If not, correct it with one message.
 
+## The goal of repolice
+
+A repository writes its goals in files next to its code, and many agents work on them. An agent gives a weak answer when it can: it says "good" and did not read. So each answer comes with a proof of work, and a prompt or a rule that only says "make it perfect" is a defect. [Write a rule](docs/writing-rules.md) has the reasons: read it before you change a prompt, a rule or the form of an answer.
+
 ## Wall of shame
 
 Ideas that agents had and the owner rejected. Do not design, build or propose them.
@@ -35,6 +39,8 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
 | The server of repolice does tasks itself, for example with model calls. | A worker is always a separate program that uses `take` and `done` ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | repolice corrects code, opens pull requests, writes GitHub issues, or has a way to close a report directly. | It ends at a list of checked reports, and only a new investigation closes one. To close one and not correct it, write a judgement in the package ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). |
+| Call a right report trivial or noise because no user meets a bug, or measure a rule by its number of reports. | The goal in the rule says what real work is. A good rule gives few reports after the code is corrected: it then keeps the code good. |
+| Keep a goal of the owner only in the memory of an agent, or put it in a prompt of repolice. | The goal is in the rule, in the repository that it is for. The prompts say only how a task works. |
 | A release of repolice restarts aula-cloud, which is on the same VM. | Only the containers of repolice restart. |
 
 ## The pages

@@ -12,7 +12,7 @@ The lines above this text name the rule (a file), the package (a folder), the co
 | The code breaks the rule, and a judgement says well why it is right as it is | `closed`: the judgement, in one sentence |
 | Another report of the task has the same cause | `closed`: the line of the other report. Keep the report whose line is in the code now |
 
-A report is right also when no person sees a difference in the product, when the correction is hard, or when it adds code. It is never `wrong` for such a reason.
+A report is right also when no person sees a difference in the product, when the correction is hard, or when it adds code. It is never `wrong` for such a reason. The rule says its goal, and a report is right when its correction brings the code nearer to this goal.
 
 A report is right also when a detail of it is wrong, such as its line, its example or its correction, but the code has the problem. Say then what is different.
 
@@ -23,6 +23,7 @@ A report is right also when a detail of it is wrong, such as its line, its examp
 3. Check the `fact` of each report in the code: it can be wrong.
    - For what the program does: find the input and follow it through the code, or run it. A test that you write for this is not for the repository.
    - For what a package has: search the files that use the thing.
+   - For a thing that is in more than one place: search the full repository. Name in `right` each place that the report does not have, because a correction that misses one does not reach the goal.
 4. A report with the state `right` or `closed` had a review before, and `why` is what it said. Look at the code again. When the line is gone, search for its problem in the package: with the same problem at another place, the report is still right. That nobody found it again is no proof.
 5. Send your answer with the tool `done` and the ticket: one outcome for each report, in the order of the reports. When it refuses the answer, it says why.
 
