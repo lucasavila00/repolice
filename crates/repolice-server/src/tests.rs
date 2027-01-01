@@ -193,6 +193,7 @@ async fn a_wrong_place_stops_this_text_of_the_rule(database: PgPool) {
 #[sqlx::test]
 async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
     tables(&database).await;
+    let pool = database.clone();
     let config = config();
     push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
     let app = router(&Server::new(config, database).unwrap());
@@ -209,6 +210,11 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
         let about = "https://app.test/.well-known/oauth-protected-resource/mcp";
         assert!(challenge.contains(about), "{challenge}");
     }
+    let pause = Request::post("/pause")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("queue=acme%2Fshop&stop=true&back="));
+    send(pause.unwrap()).await;
+    assert!(!checks::is_paused(&pool, SHOP).await.unwrap());
     for path in ["/", "/jobs/1", "/connect"] {
         let page = send(Request::get(path).body(Body::empty()).unwrap()).await;
         let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();

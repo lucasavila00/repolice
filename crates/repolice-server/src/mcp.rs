@@ -188,6 +188,9 @@ impl Tools {
         let task = checks::take(&self.database, &repository, kind, &person.email).await?;
         Ok(Ok(match task {
             Some(task) => told(&repository, &task)?,
+            None if checks::is_paused(&self.database, &repository).await? => format!(
+                "A person paused the queue of {repository}. Take no more tasks, start no subagent, and tell the person."
+            ),
             None => format!("The queue has no task for {repository} now."),
         }))
     }

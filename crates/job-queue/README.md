@@ -19,6 +19,7 @@ A job queue in Postgres, like BullMQ. A job has a name and JSON data. A worker t
 | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
 | `waiting`, `remove` | They list the jobs that no worker has, and delete them |
 | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
+| `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
 | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
 
 Each function takes a connection, so an app can use more than one in its own transaction.

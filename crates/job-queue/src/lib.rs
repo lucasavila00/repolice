@@ -17,6 +17,7 @@
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
 //! | `waiting`, `remove` | They list the jobs that no worker has, and delete them |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
+//! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
 //! | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
 //!
 //! Each function takes a connection, so an app can use more than one in its own transaction.
@@ -105,6 +106,7 @@ pub async fn take(
                SELECT id FROM jobs AS job
                  WHERE queue = $4 AND name = COALESCE($5, name) AND finished_at IS NULL
                    AND (locked_until IS NULL OR locked_until <= now())
+                   AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)
                    AND NOT EXISTS (
                      SELECT FROM paused_groups AS paused
                        WHERE paused.queue = job.queue AND paused."group" = job."group")
@@ -198,6 +200,30 @@ pub async fn resume(db: &mut PgConnection, queue: &str, group: &str) -> sqlx::Re
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Stops a full queue: `take` gives none of its jobs. A worker that has a job can end it. A pause of a group stays as it is.
+pub async fn pause_queue(db: &mut PgConnection, queue: &str) -> sqlx::Result<()> {
+    sqlx::query!("INSERT INTO paused_queues (queue) VALUES ($1) ON CONFLICT DO NOTHING", queue)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Starts a queue that `pause_queue` stopped.
+pub async fn resume_queue(db: &mut PgConnection, queue: &str) -> sqlx::Result<()> {
+    sqlx::query!("DELETE FROM paused_queues WHERE queue = $1", queue).execute(db).await?;
+    Ok(())
+}
+
+/// If `pause_queue` stopped the queue.
+pub async fn is_paused(db: &mut PgConnection, queue: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT FROM paused_queues WHERE queue = $1) AS "is_paused!""#,
+        queue,
+    )
+    .fetch_one(db)
+    .await
 }
 
 /// 32 random bytes in hexadecimal.

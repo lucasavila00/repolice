@@ -5,7 +5,7 @@
 //! # What it refuses
 //!
 //! - **What a job means.** It knows a queue, a name, a state and JSON. An app that wants its own words makes its own page.
-//! - **A change.** It only reads.
+//! - **A change of a job.** It only reads, and has one control: the form that stops and starts a queue. The app does what it asks.
 //! - **The sign-in and the routes.** The app decides who sees the page, and puts it in its own one.
 //!
 //! # What it exports
@@ -14,6 +14,7 @@
 //! | --- | --- |
 //! | `board` | The list: the filters, the numbers, the chart and the jobs in parts. `Look` is its query string |
 //! | `job` | One job with its times, its data and its result |
+//! | `Pause` | What the form of a queue sends to the app |
 //! | `STYLE` | The CSS of the two. Put it in the page |
 //!
 //! The list gets its new numbers each five seconds.
@@ -21,7 +22,7 @@ mod json;
 mod time;
 
 use chrono::{DateTime, Utc};
-use job_queue::view::{self, Ended, Filter, JobView, Kind, Speed, State};
+use job_queue::view::{self, Ended, Filter, JobView, Kind, Queue, Speed, State};
 use maud::{Html, html};
 use serde::Deserialize;
 use sqlx::PgConnection;
@@ -75,8 +76,24 @@ impl Look {
     }
 }
 
-/// The list. The link of a job is `jobs` and its number.
-pub async fn board(db: &mut PgConnection, jobs: &str, look: &Look) -> sqlx::Result<Html> {
+/// The form of a queue. The app calls `pause_queue` or `resume_queue`, and sends the browser back to `back`.
+#[derive(Deserialize)]
+pub struct Pause {
+    /// The queue.
+    pub queue: String,
+    /// Stop it, or start it.
+    pub stop: bool,
+    /// The query string of the list: it starts with `?`.
+    pub back: String,
+}
+
+/// The list. The link of a job is `jobs` and its number. The form of a queue goes to `pause`.
+pub async fn board(
+    db: &mut PgConnection,
+    jobs: &str,
+    pause: &str,
+    look: &Look,
+) -> sqlx::Result<Html> {
     let filter = look.filter();
     let state = State::of(&look.state);
     let counts = view::counts(db, &filter).await?;
@@ -90,11 +107,13 @@ pub async fn board(db: &mut PgConnection, jobs: &str, look: &Look) -> sqlx::Resu
     let speed = view::speed(db, &filter).await?;
     let ended = view::ended(db, &filter).await?;
     let kinds = view::kinds(db).await?;
+    let queues = view::queues(db, &filter).await?;
     let now = Utc::now();
     Ok(html! {
         div.board {
             (filters(look, &kinds))
             div #live {
+                @for queue in &queues { (control(pause, queue, &look.link(state, page))) }
                 (numbers(now, &speed, all, count))
                 (chart(&ended))
                 nav.states aria-label="State" {
@@ -126,6 +145,18 @@ pub async fn board(db: &mut PgConnection, jobs: &str, look: &Look) -> sqlx::Resu
         }
         script { (LIVE) }
     })
+}
+
+/// A queue with its one button.
+fn control(pause: &str, queue: &Queue, back: &str) -> Html {
+    let Queue { name, is_paused } = queue;
+    html! { form.queue .stopped[*is_paused] method="post" action=(pause) {
+        strong { (name) }
+        span { @if *is_paused { "Paused. Workers get no new jobs, and end those that they have." } @else { "Running" } }
+        input type="hidden" name="queue" value=(name);
+        input type="hidden" name="back" value=(back);
+        button.second name="stop" value=(!is_paused) { @if *is_paused { "Resume" } @else { "Pause" } }
+    } }
 }
 
 fn step(text: &str, link: String, is_there: bool) -> Html {
@@ -170,6 +201,7 @@ fn numbers(now: DateTime<Utc>, speed: &Speed, all: i64, count: impl Fn(State) ->
             (thousands(ended)) " of " (thousands(all))
         }))
         (match (open, left) {
+            (0, _) if paused > 0 => tile("Time left", "–".to_owned(), html! { (thousands(paused)) " paused" }),
             (0, _) => tile("Time left", "–".to_owned(), html! { "No open jobs" }),
             (_, None) => tile("Time left", "–".to_owned(), html! { "No job ended in the last 15 minutes" }),
             (_, Some(left)) => tile("Time left", format!("≈ {}", about(left)), html! {

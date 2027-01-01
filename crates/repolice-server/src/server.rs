@@ -48,6 +48,7 @@ pub fn router(server: &Arc<Server>) -> Router {
     Router::new()
         .route("/", get(pages::home))
         .route("/jobs/{id}", get(pages::job))
+        .route("/pause", post(pages::pause))
         .route("/connect", get(pages::connect))
         .route("/login", get(session::login))
         .route(CALLBACK, get(session::callback))

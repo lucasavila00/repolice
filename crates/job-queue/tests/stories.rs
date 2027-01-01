@@ -146,3 +146,25 @@ async fn a_page_sees_the_state_of_each_job_and_how_fast_they_end(pool: PgPool) {
     let sum = slots.iter().fold((0, 0), |sum, slot| (sum.0 + slot.completed, sum.1 + slot.failed));
     assert_eq!(sum, (1, 1));
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_queue_can_stop_and_its_worker_can_end_its_job(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    add(db, "q", &[job("mail", "a", 0), job("call", "b", 0), job("call", "c", 0)]).await.unwrap();
+    add(db, "other", &[job("mail", "d", 0)]).await.unwrap();
+    pause(db, "q", "call").await.unwrap();
+    let (_, token) = next(&pool, None, HOUR).await.unwrap();
+    pause_queue(db, "q").await.unwrap();
+    pause_queue(db, "q").await.unwrap();
+    assert!(is_paused(db, "q").await.unwrap() && !is_paused(db, "other").await.unwrap());
+    assert!(complete(db, &token, &json!(1)).await.unwrap());
+    add(db, "q", &[job("mail", "e", 0)]).await.unwrap();
+    assert!(next(&pool, None, HOUR).await.is_none());
+    assert!(take(db, "other", None, "ana", HOUR).await.unwrap().is_some());
+
+    // The pause of the group stays.
+    resume_queue(db, "q").await.unwrap();
+    assert_eq!(next(&pool, None, HOUR).await.unwrap().0, "e");
+    assert!(next(&pool, None, HOUR).await.is_none());
+}

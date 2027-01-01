@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
+use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
-use job_queue_board::Look;
+use job_queue_board::{Look, Pause};
 use maud::{DOCTYPE, Html, html};
 
-use crate::answer::Failure;
+use crate::answer::{Failure, found};
 use crate::paths::{AUTHORIZE, MCP};
 
 use crate::server::Server;
@@ -116,8 +117,29 @@ pub async fn home(
         Err(page) => return Ok(page),
     };
     let board =
-        job_queue_board::board(&mut *server.database.acquire().await?, "/jobs/", &look).await?;
+        job_queue_board::board(&mut *server.database.acquire().await?, "/jobs/", "/pause", &look)
+            .await?;
     Ok(inside("Queue", &person, &board))
+}
+
+/// `/pause`: stops or starts a queue. It is the only control of a person: ADR 1. The cookie of the sign-in is `SameSite=Lax`, so a
+/// page of another site cannot send this form.
+pub async fn pause(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+    Form(Pause { queue, stop, back }): Form<Pause>,
+) -> Result<Response, Failure> {
+    if let Err(page) = signed(&server, &headers).await? {
+        return Ok(page);
+    }
+    let db = &mut *server.database.acquire().await?;
+    if stop {
+        job_queue::pause_queue(db, &queue).await?;
+    } else {
+        job_queue::resume_queue(db, &queue).await?;
+    }
+    // Only a query string: the browser stays on this page.
+    found(&format!("/?{}", back.trim_start_matches(['?', '/'])))
 }
 
 /// `/jobs/<number>`: a job of the queue.
