@@ -32,12 +32,13 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | The bad idea | What we do |
 | --- | --- |
 | The table of the queue has columns for rules, packages or kinds of tasks. | `job-queue` is like BullMQ: a name, a key and JSON. What a task means is in `repolice-server`, which is built on it. |
-| The server of repolice reads git, now or later. | `repolice push` finds the checks on a computer. Later, a job of the queue does it, which a separate program of ours handles with the same code (#5, [ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
+| The server of repolice reads git, now or later. | `repolice push` finds the checks on a computer. Later, a job of the queue does it, in the worker next to the server (#5, [ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | A second way to do a thing that we have, such as a sign-in only for the command. | Use what is there: an AI that has MCP gets a URL for the command. |
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
-| The server of repolice does tasks itself, for example with model calls. | A worker is always a separate program that uses `take` and `done` ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
+| The server of repolice does tasks itself, for example with model calls. | A worker does them: an agent with `take` and `done`, or the worker next to the server ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
+| Different kinds of jobs or workers in the queue, a timer, a container for one kind of work, or a sign-in for our own worker. | There are jobs and `dequeue`, as in BullMQ. New work is a new name and a handler ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | Our worker uses an agent framework, or our own copies of `rg`, `grep` and `sed`. Or speed is the measure of its shell. | The real programs run on WASI, one core for each task, and the right output is the measure ([ADR 4](docs/adr/4-the-shell-of-the-worker.md)). |
 | repolice corrects code, opens pull requests, writes GitHub issues, or has a way to close a report directly. | It ends at a list of checked reports, and only a new investigation closes one. To close one and not correct it, write a judgement in the package ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). |
 | Call a right report trivial or noise because no user meets a bug, or measure a rule by its number of reports. | The goal in the rule says what real work is. A good rule gives few reports after the code is corrected: it then keeps the code good. |
