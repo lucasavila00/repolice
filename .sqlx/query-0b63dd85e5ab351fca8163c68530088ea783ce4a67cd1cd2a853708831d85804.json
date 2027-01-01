@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH slots AS (\n             SELECT generate_series(now_slot - INTERVAL '115 minutes', now_slot, INTERVAL '5 minutes') AS slot\n               FROM date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01') AS now_slot)\n           SELECT slot AS \"from!\", count(id) FILTER (WHERE result IS NOT NULL) AS \"completed!\",\n               count(id) FILTER (WHERE result IS NULL) AS \"failed!\"\n             FROM slots LEFT JOIN jobs ON finished_at >= slot AND finished_at < slot + INTERVAL '5 minutes'\n               AND job_matches(jobs, $1, $2, $3)\n             GROUP BY slot ORDER BY slot",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "from!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "completed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0b63dd85e5ab351fca8163c68530088ea783ce4a67cd1cd2a853708831d85804"
+}

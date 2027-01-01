@@ -23,7 +23,7 @@ After a wrong place, `take` gives no more tasks of that text of the rule.
 
 | Path | Who calls it |
 | --- | --- |
-| `/` | A person |
+| `/`, `/jobs/<number>`, `/connect` | A person: the board of `job-queue-board`, and how to connect an AI |
 | `/mcp` | An AI, with a token of this server |
 | `/push/<key>` | `repolice push`, with the URL of the tool `push` |
 | `/register`, `/authorize`, `/token`, `/.well-known/…` | An MCP client, for its sign-in: this server is its OAuth server |

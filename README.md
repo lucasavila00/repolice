@@ -57,6 +57,7 @@ Open http://localhost:8787, and sign in as `dev@example.com` with the password `
 | [`crates/repolice-git`](crates/repolice-git/README.md) | The checks of a checkout: git, the workspaces and the files |
 | [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice` |
 | [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the page |
+| [`crates/job-queue-board`](crates/job-queue-board/README.md) | The page of `job-queue`. It knows nothing of repolice too |
 | [`crates/job-queue`](crates/job-queue/README.md) | A job queue in Postgres, which knows nothing of repolice |
 | [`crates/repolice-server/prompts`](crates/repolice-server/prompts) | The prompts. They are a part of the server |
 

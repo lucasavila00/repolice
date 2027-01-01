@@ -1,20 +1,20 @@
-//! The pages: the queue, the consent of an MCP client, and a page that says one thing.
+//! The pages: the board of `job-queue-board`, how to connect an AI, the consent of an MCP client, and a page that says one thing.
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
-use chrono::Utc;
+use job_queue_board::Look;
 use maud::{DOCTYPE, Html, html};
 
 use crate::answer::Failure;
-use crate::checks::{self, Answer, Outcome, Row};
 use crate::paths::{AUTHORIZE, MCP};
 
 use crate::server::Server;
-use crate::sign_in::Renewed;
+use crate::sign_in::{Person, Renewed};
 
+const BOARD: Html = Html::from_already_escaped_const(job_queue_board::STYLE);
 const STYLE: Html = Html::from_already_escaped_const(include_str!("style.css"));
 
 /// What a client asks of the person on the consent page.
@@ -34,7 +34,7 @@ fn page(title: &str, content: &Html) -> Response {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) }
-                style { (STYLE) }
+                style { (STYLE) (BOARD) }
             }
             body { (content) }
         }
@@ -68,50 +68,91 @@ pub fn consent(asks: &Asks) -> Response {
     )
 }
 
-/// `/`: the queue, for a person who signed in.
-pub async fn home(
-    State(server): State<Arc<Server>>,
-    headers: HeaderMap,
-) -> Result<Response, Failure> {
-    let person = match server.person(&headers).await? {
-        Renewed::Signed(person) => person,
+/// The person of a page, or the page that they get first.
+async fn signed(
+    server: &Arc<Server>,
+    headers: &HeaderMap,
+) -> Result<Result<Person, Response>, Failure> {
+    Ok(match server.person(headers).await? {
+        Renewed::Signed(person) => Ok(person),
         Renewed::Ended => {
             let content = html! { main {
                 h1 { "repolice" }
                 p { "A linter whose rules are free-form text. AIs take its checks from this queue." }
                 p { a.button href="/login" { "Sign in" } }
             } };
-            return Ok(page("repolice", &content));
+            Err(page("repolice", &content))
         }
         Renewed::Unavailable => {
-            return Ok(say(StatusCode::SERVICE_UNAVAILABLE, &server.try_again().to_string()));
+            Err(say(StatusCode::SERVICE_UNAVAILABLE, &server.try_again().to_string()))
         }
-    };
-    let rows = checks::newest(&server.database).await?;
-    let mcp = format!("{}{MCP}", server.config.app_url.url);
-    let content = html! {
-        header {
-            strong { "repolice" }
-            form method="post" action="/sign-out" {
-                span.quiet { (person.email) } " "
-                button.second { "Sign out" }
-            }
-        }
-        main {
-            h1 { "The queue" }
-            @if rows.is_empty() {
-                p { "The queue has no tasks yet." }
-            } @else {
-                table {
-                    thead { tr { th { "Task" } th { "Rule" } th { "Package" } th { "State" } } }
-                    tbody { @for row in &rows { (task(row)) } }
+    })
+}
+
+fn inside(title: &str, person: &Person, content: &Html) -> Response {
+    page(
+        &format!("{title} · repolice"),
+        &html! {
+            header {
+                nav { strong { "repolice" } a href="/" { "Queue" } a href="/connect" { "Connect an AI" } }
+                form method="post" action="/sign-out" {
+                    span.quiet { (person.email) } " "
+                    button.second { "Sign out" }
                 }
             }
-            h2 { "Connect an AI" }
-            h3 { "Claude Code" }
+            main { (content) }
+        },
+    )
+}
+
+/// `/`: the queue.
+pub async fn home(
+    State(server): State<Arc<Server>>,
+    Query(look): Query<Look>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let person = match signed(&server, &headers).await? {
+        Ok(person) => person,
+        Err(page) => return Ok(page),
+    };
+    let board =
+        job_queue_board::board(&mut *server.database.acquire().await?, "/jobs/", &look).await?;
+    Ok(inside("Queue", &person, &board))
+}
+
+/// `/jobs/<number>`: a job of the queue.
+pub async fn job(
+    State(server): State<Arc<Server>>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let person = match signed(&server, &headers).await? {
+        Ok(person) => person,
+        Err(page) => return Ok(page),
+    };
+    let job = job_queue_board::job(&mut *server.database.acquire().await?, id).await?;
+    Ok(match job {
+        Some(job) => inside(&format!("#{id}"), &person, &job),
+        None => say(StatusCode::NOT_FOUND, "No job has this number."),
+    })
+}
+
+/// `/connect`: how an AI uses the queue.
+pub async fn connect(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let person = match signed(&server, &headers).await? {
+        Ok(person) => person,
+        Err(page) => return Ok(page),
+    };
+    let mcp = format!("{}{MCP}", server.config.app_url.url);
+    let content = html! {
+        h1 { "Connect an AI" }
+            h2 { "Claude Code" }
             pre { "claude mcp add --scope user --transport http repolice " (mcp) }
             p { "Then run " code { "/mcp" } " in Claude Code, and sign in." }
-            h3 { "OpenCode" }
+            h2 { "OpenCode" }
             pre { "opencode mcp add --global --url " (mcp) " repolice\nopencode mcp auth repolice" }
             p { "The second command opens the sign-in in your browser." }
             h2 { "Use it" }
@@ -121,39 +162,6 @@ pub async fn home(
                 li { "“Do the suspect tasks of repolice until the queue is empty, each one in its own new subagent.” A cheap model is enough." }
                 li { "“Do the review tasks of repolice until the queue is empty, each one in its own new subagent.” Use a strong model." }
             }
-        }
     };
-    Ok(page("The queue · repolice", &content))
-}
-
-fn task(Row { job, task, answer }: &Row) -> Html {
-    let now = Utc::now();
-    html! { tr {
-        td { (job.name) " " span.quiet { "#" (job.id) " " (job.queue) } }
-        td { (task.check.rule) }
-        td { (task.check.package) }
-        td {
-            @match (answer, &job.locked_by, job.locked_until) {
-                (Some(Answer::Places(places)), ..) => { "done: " (places.len()) " places" }
-                (Some(Answer::Outcomes(outcomes)), ..) => { ul { @for outcome in outcomes {
-                    li { (ended(outcome)) }
-                } } }
-                _ if job.finished_at.is_some() => { strong { "failed" } }
-                (None, Some(person), Some(until)) if until > now => {
-                    "taken by " (person) " " span.quiet { "until " (until.format("%Y-%m-%d %H:%M UTC")) }
-                }
-                _ => { "waiting" @if !task.places.is_empty() { ": " (task.places.len()) " places" } }
-            }
-            @if let Some(error) = &job.error { p.quiet { "The last attempt: " (error) } }
-        }
-    } }
-}
-
-fn ended(outcome: &Outcome) -> Html {
-    match outcome {
-        // `done` takes only https links.
-        Outcome::PullRequest(link) => html! { "pull request " a href=(link) { (link) } },
-        Outcome::Issue(link) => html! { "issue " a href=(link) { (link) } },
-        Outcome::Wrong(why) => html! { strong { "wrong: " } (why) },
-    }
+    Ok(inside("Connect an AI", &person, &content))
 }

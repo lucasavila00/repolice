@@ -8,12 +8,13 @@ license = "MIT"
 
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 job-queue = { path = "../job-queue" }
+job-queue-board = { path = "../job-queue-board" }
 maud = "0.28"
 openidconnect = { version = "4", default-features = false }
 repolice-core = { path = "../repolice-core" }
