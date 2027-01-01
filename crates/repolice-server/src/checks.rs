@@ -15,6 +15,7 @@ use std::mem::discriminant;
 use std::time::Duration;
 
 use chrono::Utc;
+use job_queue::view::{Filter, State, counts};
 use job_queue::{Job, NewJob};
 use repolice_core::{Check, Checks};
 use schemars::JsonSchema;
@@ -377,6 +378,28 @@ pub async fn is_paused(database: &PgPool, repository: &str) -> Result<bool, Fail
     Ok(job_queue::is_paused(&mut *database.acquire().await?, repository).await?)
 }
 
+/// A task that has its end now.
+pub struct Ended {
+    /// What happened to the answer.
+    pub said: &'static str,
+    /// The task in one line, for the AI that started this one.
+    pub line: String,
+}
+
+/// How many tasks of each kind wait, and how many an AI has: the only thing that says if the queue is empty.
+pub async fn left(db: &mut PgConnection, repository: &str) -> Result<String, Failure> {
+    let mut left = Vec::new();
+    for kind in KINDS {
+        let name = kind.name();
+        let filter =
+            Filter { queue: Some(repository.to_owned()), name: Some(name.to_owned()), find: None };
+        let counts = counts(db, &filter).await?;
+        let of = |state| counts.iter().find(|(it, _)| *it == state).map_or(0, |(_, count)| *count);
+        left.push(format!("{name} {} wait, {} run", of(State::Waiting), of(State::Active)));
+    }
+    Ok(left.join("; "))
+}
+
 /// Saves the answer of a task and says so, or says why it is refused.
 ///
 /// The task is old when `push` added a newer suspect task of its rule and package. What its answer says is still useful, so its reports
@@ -390,7 +413,7 @@ pub async fn done(
     database: &PgPool,
     ticket: &str,
     answer: &Answer,
-) -> Result<Result<&'static str, String>, Failure> {
+) -> Result<Result<Ended, String>, Failure> {
     let mut change = database.begin().await?;
     let Some(job) = job_queue::locked(&mut change, ticket).await? else {
         return Ok(Err(NO_TICKET.to_owned()));
@@ -399,6 +422,12 @@ pub async fn done(
     if let Err(why) = check(task.reports.len(), answer) {
         return Ok(Err(why));
     }
+    let places = match answer {
+        Answer::Found(found) => format!(", {} places", found.places.len()),
+        Answer::Outcomes(outcomes) => format!(", {} reports", outcomes.len()),
+    };
+    let Check { rule, package, .. } = &task.check;
+    let this = format!("DONE task {}: {} {rule} {package}{places}.", job.id, job.name);
     let newer = newer(&mut change, &job.queue, job.id, &task.check).await?;
     match (answer, newer.last()) {
         (Answer::Found(Found { places, .. }), None) => {
@@ -419,8 +448,9 @@ pub async fn done(
         }
     }
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
+    let line = format!("{this} Queue: {}.", left(&mut change, &job.queue).await?);
     change.commit().await?;
-    Ok(Ok(if newer.is_empty() { SAVED } else { OLD }))
+    Ok(Ok(Ended { said: if newer.is_empty() { SAVED } else { OLD }, line }))
 }
 
 /// The suspect tasks of this rule and package that came after the task `id`, and that did not fail. The newest one is the last.

@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::answer::Failure;
-use crate::checks::{self, Answer, Kind, Report, Taken, Task};
+use crate::checks::{self, Answer, Ended, Kind, Report, Taken, Task};
 use crate::config::Config;
 use crate::push;
 use crate::sign_in::Person;
@@ -32,7 +32,8 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     the result with done. \
     To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
     more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
-    repolice, do it, send the result with done, and answer in one line. You call no take and read no code yourself. Start the \
+    repolice, do it, send the result with done, and answer with the line that done or take gives for it. That line says how many \
+    tasks still wait: only this tells you that the queue is empty. You call no take and read no code yourself. Start the \
     next subagent when one ends, until the person has what they asked for or the queue is empty. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
     To fill the queue: call push, and run the command that it gives. \
@@ -222,15 +223,24 @@ impl Tools {
             None if checks::is_paused(&self.database, &repository).await? => format!(
                 "A person paused the queue of {repository}. Take no more tasks, start no subagent, and tell the person."
             ),
-            None => format!("The queue has no task for {repository} now."),
+            None => {
+                let kind = kind.map_or("open", Kind::name);
+                let left = checks::left(&mut *self.database.acquire().await?, &repository).await?;
+                format!(
+                    "No {kind} task waits. You did no task. Your last message is this line, and nothing more:\n\n\
+                     NO {kind} TASK. Queue: {left}."
+                )
+            }
         }))
     }
 
     async fn done(&self, input: Map<String, Value>) -> Told {
         match read(input) {
             Ok(DoneInput { ticket, answer }) => {
-                let saved = checks::done(&self.database, &ticket, &answer).await?;
-                Ok(saved.map(str::to_owned))
+                let ended = checks::done(&self.database, &ticket, &answer).await?;
+                Ok(ended.map(|Ended { said, line }| {
+                    format!("{said} Take no other task. Your last message is this line, and nothing more:\n\n{line}")
+                }))
             }
             Err(why) => Ok(Err(why)),
         }

@@ -15,9 +15,9 @@ The AI that gets your message knows nothing of this conversation, and does not c
 1. **The goal and its end**: which tasks, of which repository, and when to stop.
 2. **One new subagent for each task.** The first AI only starts subagents: it takes no task and reads no code. If it does the tasks itself, they all fill one context.
 3. **The largest number at the same time.** It is three when the owner says no number.
-4. **What a subagent answers:** one line. The result is in the queue.
+4. **What a subagent answers:** the line that `done` or `take` gives for it. It says how many tasks still wait, and only this says that the queue is empty. The result is in the queue.
 
-> Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task), does it, calls `done`, and answers you in one line. You take no task and read no code.
+> Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty. Do each task in its own new subagent, at most 3 at the same time. The subagent itself calls `take` (one task), does it, calls `done`, and answers you with the line that `done` or `take` gives. You take no task and read no code.
 
 After some minutes, look at the session: are there subagents, and does the context of the first AI stay small? If not, correct it with one message.
 
