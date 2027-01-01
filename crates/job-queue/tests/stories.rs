@@ -146,6 +146,14 @@ async fn a_new_job_takes_the_place_of_one_that_waits(pool: PgPool) {
     let all = after(db, "q", 0, "mail", &json!({})).await.unwrap();
     assert_eq!(all.iter().map(|job| job.id).collect::<Vec<_>>(), ids);
     assert_eq!((&all[0].result, &all[1].result), (&Some(json!(1)), &None));
+
+    let (_, token) = next(&pool, None, HOUR).await.unwrap();
+    set_data(db, &token, &json!({ "of": "b", "more": 1 })).await.unwrap();
+    assert_eq!(locked(db, &token).await.unwrap().unwrap().data["more"], 1);
+    assert!(completed(db, "q", "mail", &json!({ "of": "b" })).await.unwrap().is_empty());
+    complete(db, &token, &json!(2)).await.unwrap();
+    let ended = completed(db, "q", "mail", &json!({ "of": "b" })).await.unwrap();
+    assert_eq!(ended.iter().map(|job| job.id).collect::<Vec<_>>(), [ids[1]]);
 }
 
 #[sqlx::test(migrations = false)]

@@ -15,10 +15,11 @@
 //! | `replace` | It puts a new job in the place of one that waits, with the same number |
 //! | `take` | It locks the next job for a worker. A lock that ended frees its job |
 //! | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
+//! | `set_data` | It changes the data of a job that a worker has |
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
 //! | `release` | It frees the job of a worker that was cancelled. This is no failure, and no attempt |
 //! | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
-//! | `after` | It lists the jobs that came after a job, by a part of their data |
+//! | `after`, `completed` | They list the jobs that came after a job, and those that have a result, by a part of their data |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
 //! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
 //! | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
@@ -29,6 +30,7 @@ pub mod view;
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{PgConnection, PgPool};
@@ -67,6 +69,8 @@ pub struct Job {
     pub lock_token: Option<String>,
     /// What `complete` got. A job that has no end, or that failed, has none.
     pub result: Option<Value>,
+    /// When it came to the queue: for a job that took the place of another one, the time of `replace`.
+    pub added_at: DateTime<Utc>,
 }
 
 /// Makes the tables. They have a list of migrations of their own, so the app can have its own list too.
@@ -143,7 +147,7 @@ pub async fn take(
                      SELECT FROM paused_groups AS paused
                        WHERE paused.queue = job.queue AND paused."group" = job."group")
                  ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-             RETURNING id, queue, name, "group", data, lock_token, result"#,
+             RETURNING id, queue, name, "group", data, lock_token, result, added_at"#,
         token()?,
         worker,
         lock.as_secs_f64(),
@@ -158,12 +162,24 @@ pub async fn take(
 pub async fn locked(db: &mut PgConnection, token: &str) -> sqlx::Result<Option<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, added_at
              FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE"#,
         token,
     )
     .fetch_optional(db)
     .await
+}
+
+/// Changes the data of the open job of a lock.
+pub async fn set_data(db: &mut PgConnection, token: &str, data: &Value) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE jobs SET data = $2 WHERE lock_token = $1 AND finished_at IS NULL",
+        token,
+        data,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Ends a job with its result. `false`: no open job has this lock.
@@ -205,7 +221,7 @@ pub async fn release(db: &mut PgConnection, queue: &str, id: i64) -> sqlx::Resul
 pub async fn open(db: &mut PgConnection, queue: &str, name: &str) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, added_at
              FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL ORDER BY id"#,
         queue,
         name,
@@ -226,12 +242,32 @@ pub async fn after(
 ) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, added_at
              FROM jobs WHERE queue = $1 AND id > $2 AND name = $3 AND data @> $4
                AND (finished_at IS NULL OR result IS NOT NULL)
              ORDER BY id FOR UPDATE"#,
         queue,
         id,
+        name,
+        part,
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// The jobs with this name that have a result, and whose data has all of `part`. The newest one is the last.
+pub async fn completed(
+    db: &mut PgConnection,
+    queue: &str,
+    name: &str,
+    part: &Value,
+) -> sqlx::Result<Vec<Job>> {
+    sqlx::query_as!(
+        Job,
+        r#"SELECT id, queue, name, "group", data, lock_token, result, added_at
+             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NOT NULL
+             ORDER BY id"#,
+        queue,
         name,
         part,
     )

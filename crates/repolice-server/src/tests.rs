@@ -10,6 +10,7 @@ use tower::ServiceExt as _;
 
 use crate::checks::{self, Answer, Found, Kind, Outcome, Place, Taken, checked, done, fail, take};
 use crate::config::{Config, Origin};
+use crate::mcp::told;
 use crate::push::{self, Key};
 use crate::reports::{self, Find, Verdict};
 use crate::sealed::{Use, seal_value};
@@ -462,6 +463,95 @@ async fn a_review_stays_when_no_new_task_does_its_work(database: PgPool) {
     // The package is again as it was: the queue had this check.
     assert_eq!(push(&database, SHOP, "3", &list("1")).await.unwrap(), 0);
     assert_eq!(files(&next(&database, None).await.unwrap()), ["a.rs"]);
+}
+
+#[sqlx::test]
+async fn a_package_that_changed_is_checked_on_its_difference(database: PgPool) {
+    tables(&database).await;
+    let suspect = async |commit: &str, rule: &str| {
+        let package_hash = commit.to_owned();
+        let check = Check { package_hash, ..check("no-panic", "crates/list", rule) };
+        push(&database, SHOP, commit, &[check]).await.unwrap();
+        next(&database, Some(Kind::Suspect)).await.unwrap()
+    };
+    let first = suspect("c1", "r1").await;
+    assert_eq!(first.task.base, None);
+    assert!(!told(SHOP, &first).unwrap().contains("git diff"));
+    answer(&database, &first, found(vec![place("a.rs")])).await.unwrap();
+
+    let second = suspect("c2", "r1").await;
+    let text = told(SHOP, &second).unwrap();
+    assert!(text.contains("Difference: git diff c1 c2 -- crates/list\n"), "{text}");
+    assert!(text.contains(r#""file": "a.rs""#), "{text}");
+    // A task that failed checked nothing.
+    fail(&database, &second.ticket, "no access").await.unwrap().unwrap();
+    for _ in 1..job_queue::MOST_FAILURES {
+        let again = next(&database, Some(Kind::Suspect)).await.unwrap();
+        fail(&database, &again.ticket, "no access").await.unwrap().unwrap();
+    }
+    let third = suspect("c3", "r1").await;
+    assert_eq!(third.task.base.as_deref(), Some("c1"));
+
+    // The answer of the third one comes after that of the fourth one, and the fourth one is still the newest.
+    let fourth = suspect("c4", "r1").await;
+    assert_eq!(fourth.task.base.as_deref(), Some("c1"));
+    answer(&database, &fourth, found(vec![])).await.unwrap();
+    answer(&database, &third, found(vec![])).await.unwrap();
+    assert_eq!(suspect("c5", "r1").await.task.base.as_deref(), Some("c4"));
+    assert_eq!(suspect("c6", "r2").await.task.base, None);
+}
+
+#[sqlx::test]
+async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) {
+    tables(&database).await;
+    let list = |commit: &str| {
+        let package_hash = commit.to_owned();
+        Check { package_hash, ..check("no-panic", "crates/list", "1") }
+    };
+    let pushed = async |commit: &str| push(&database, SHOP, commit, &[list(commit)]).await.unwrap();
+    let hours_pass = async || {
+        let old = "UPDATE jobs SET added_at = added_at - INTERVAL '4 hours'";
+        sqlx::query(old).execute(&database).await.unwrap();
+    };
+    pushed("c1").await;
+    let first = next(&database, None).await.unwrap();
+    answer(&database, &first, found(vec![])).await.unwrap();
+    hours_pass().await;
+    assert_eq!(pushed("c1").await, 0);
+
+    // A check that runs is not quiet.
+    pushed("c2").await;
+    let change = next(&database, None).await.unwrap();
+    hours_pass().await;
+    assert_eq!(pushed("c2").await, 0);
+    answer(&database, &change, found(vec![])).await.unwrap();
+    assert_eq!(pushed("c2").await, 1);
+    assert_eq!(pushed("c2").await, 0);
+
+    // A change before the full check starts takes its place, and the hours start again.
+    assert_eq!(pushed("c3").await, 1);
+    let change = next(&database, None).await.unwrap();
+    assert_eq!((change.task.full, change.task.base.as_deref()), (false, Some("c2")));
+    assert!(next(&database, None).await.is_none());
+    answer(&database, &change, found(vec![place("a.rs")])).await.unwrap();
+    let review = next(&database, None).await.unwrap();
+    agree(&database, &review, vec![right()]).await;
+    assert_eq!(pushed("c3").await, 0);
+    hours_pass().await;
+    assert_eq!(pushed("c3").await, 1);
+
+    // It is behind a new check of another package. Its review is a new one, also with the same hashes.
+    let checks = [list("c3"), check("no-panic", "crates/text", "1")];
+    assert_eq!(push(&database, SHOP, "c3", &checks).await.unwrap(), 1);
+    assert_eq!(next(&database, None).await.unwrap().task.check.package, "crates/text");
+    let full = next(&database, None).await.unwrap();
+    assert_eq!((full.task.full, &full.task.base), (true, &None));
+    answer(&database, &full, found(vec![place("a.rs"), place("b.rs")])).await.unwrap();
+    let review = next(&database, None).await.unwrap();
+    assert_eq!(files(&review), ["a.rs", "b.rs"]);
+    agree(&database, &review, vec![right(), right()]).await;
+    hours_pass().await;
+    assert_eq!(push(&database, SHOP, "c3", &checks).await.unwrap(), 0);
 }
 
 #[sqlx::test]
