@@ -1,14 +1,24 @@
-# 2. Workers are outside the queue
+# 2. Jobs, dequeue, and workers outside the server
 
-Date: 2027-01-01. Status: accepted.
+Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and the sensor are not built yet ([#5](https://github.com/lucasavila00/repolice/issues/5)).
 
 ## Decision
 
-**A worker is never a part of repolice.** repolice has the tasks. What does a task is another program, which takes it with `take` and answers it with `done`.
+**The queue has the design of BullMQ, in our own code and on our table in Postgres.** It has two primitives:
 
-This is true for each worker: an agent such as Claude Code or OpenCode, and also a small program of ours that calls a model with no agent ([#5](https://github.com/lucasavila00/repolice/issues/5)). Such a program runs in its own container, with its own configuration. It uses the same public interface as each other worker, and has no access to the database.
+- **A job**: a name, a key and data. The queue does not know what a name means, who does the job, or what made it. All jobs are the same: each one is saved, has a lock, and is tried again when it fails. A job can add other jobs.
+- **`dequeue`**: a worker asks for the names that it can do, and gets the next job.
 
-It is true also for what adds the tasks. `repolice push` finds the checks of a checkout, and later the same small program of ours does it each minute. It has its own access to the repositories, and sends the checks through the public interface.
+**Only `dequeue` knows about cron.** A cron is a name and a time to sleep. When a worker calls `dequeue`, no job with this name is open, and the last one ended longer ago than this time, `dequeue` adds the job. From then on, it is a job as each other one.
+
+**The server does no job.** It has the pages and MCP. A worker does the jobs. A worker is a loop: `dequeue`, call the handler of the name, then say that the job is done or that it failed. There are two:
+
+- **One generic worker in the deployment**, in one container next to the server. It does each job that it has a handler for. It uses the queue directly, so it needs no sign-in.
+- **An agent**, such as Claude Code or OpenCode, on the computer of a person. It does the same with `take` and `done`, through MCP.
+
+**The first cron is the `sensor`**, one for each repository, with a sleep of 1 minute after its end. Its handler fetches the main branch, finds the checks with the same code as `repolice push`, and adds the `suspect` jobs of what changed. Later, the same worker gets handlers for `suspect`, `review` and `decide`, with a model and the shell of [ADR 4](4-the-shell-of-the-worker.md).
+
+`repolice push` stays, for a repository that has no sensor.
 
 ## Why
 
@@ -18,6 +28,6 @@ It is true also for what adds the tasks. `repolice push` finds the checks of a c
 
 ## What follows
 
-- The server calls no model, and starts no worker.
-- The server does not read git, and has no access to a repository.
-- The server does not know which kind of worker took a task. It only saves its name.
+- The server calls no model, reads no git and starts no worker.
+- New work is a new name and a handler in the worker. It is not a new kind of job, a new container, a timer or a second way to sign in.
+- The queue does not know which worker took a job. It only saves its name.

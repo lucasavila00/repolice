@@ -5,7 +5,7 @@
 //! # What it refuses
 //!
 //! - **The server and the network.** The caller sends the checks, or adds them to its queue: `repolice push` is one caller, and the
-//!   server can be another.
+//!   worker next to the server is another, later.
 //! - **A decision.** `repolice-core` has the words, and `repolice-server` has the tasks.
 //!
 //! # What it exports
