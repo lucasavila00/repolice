@@ -83,6 +83,26 @@ async fn a_job_comes_back_after_its_lock_and_after_a_failure(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_job_of_a_cancelled_worker_comes_back_with_no_failure(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    add(db, "q", &[job("mail", "a", 0)]).await.unwrap();
+    let id = all(&pool).await.remove(0).id;
+    assert!(!release(db, "q", id).await.unwrap());
+    for _ in 0..MOST_FAILURES {
+        let (_, cancelled) = next(&pool, None, HOUR).await.unwrap();
+        assert!(!release(db, "other", id).await.unwrap());
+        assert!(release(db, "q", id).await.unwrap());
+        assert!(!complete(db, &cancelled, &json!(1)).await.unwrap());
+    }
+    let (_, token) = next(&pool, None, HOUR).await.unwrap();
+    assert!(fail(db, &token, "no network").await.unwrap());
+    let (_, token) = next(&pool, None, HOUR).await.unwrap();
+    assert!(complete(db, &token, &json!(1)).await.unwrap());
+    assert!(!release(db, "q", id).await.unwrap());
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_group_can_stop_and_a_waiting_job_can_go(pool: PgPool) {
     migrate(&pool).await.unwrap();
     let db = &mut pool.acquire().await.unwrap();

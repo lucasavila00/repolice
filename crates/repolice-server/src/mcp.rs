@@ -107,6 +107,15 @@ struct FailInput {
     why: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReleaseInput {
+    /// The repository on GitHub: `<owner>/<name>`.
+    repository: String,
+    /// The number of the task, as the page of the queue shows it.
+    number: i64,
+}
+
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -136,6 +145,10 @@ impl ServerHandler for Tools {
                 "fail",
                 "Gives a task back when you cannot do it, so that another AI can take it now.",
             ),
+            tool::<ReleaseInput>(
+                "release",
+                "Puts a task back in the queue when its agent was cancelled and its ticket is lost. Call it only when the person asks. If the agent still works, its answer is refused. With the ticket, call fail.",
+            ),
             tool::<ReportsInput>(
                 "reports",
                 "Lists the checked reports of a repository that are open: the code breaks the rule, and a review confirmed it. What you do with them is not a part of repolice. Nothing closes a report directly: correct the code, or write in <package>/repolice-judgements.md why the code is right as it is, and the next check closes it.",
@@ -157,6 +170,7 @@ impl ServerHandler for Tools {
             "take" => self.take(input, person).await,
             "done" => self.done(input).await,
             "fail" => self.fail(input).await,
+            "release" => self.release(input).await,
             "reports" => self.reports(input).await,
             name => return Err(ErrorData::invalid_params(format!("no tool {name}"), None)),
         };
@@ -230,6 +244,20 @@ impl Tools {
             }
             Err(why) => Ok(Err(why)),
         }
+    }
+
+    async fn release(&self, input: Map<String, Value>) -> Told {
+        let ReleaseInput { repository, number } = match read(input) {
+            Ok(input) => input,
+            Err(why) => return Ok(Err(why)),
+        };
+        Ok(if checks::release(&self.database, &repository, number).await? {
+            Ok(format!("Task {number} is free for another AI. Its old ticket does not work now."))
+        } else {
+            Err(format!(
+                "No AI has task {number} of {repository} now: it waits, it has an end, or it is not there."
+            ))
+        })
     }
 
     async fn reports(&self, input: Map<String, Value>) -> Told {

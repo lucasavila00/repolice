@@ -19,6 +19,7 @@ the answer back. A person signs in with the OIDC issuer of the install, and sees
 | `take` | It gives the next task of a repository and its prompt. Nobody else gets it for two hours |
 | `done` | It checks the form of the answer and saves it. The places of a `suspect` task become reports, and the open reports of this rule and package become a `review` task. A report that was wrong does not come back |
 | `fail` | It gives a task back with the reason, for another AI. After three attempts, the task ends |
+| `release` | It puts the task of a cancelled agent back in the queue, by its number. The old ticket stops, and this is no failure |
 | `reports` | It lists the checked reports that are open |
 
 | Path | Who calls it |
