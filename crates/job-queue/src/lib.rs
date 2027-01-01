@@ -12,11 +12,13 @@
 //! | --- | --- |
 //! | `migrate` | It makes the tables |
 //! | `add` | It adds jobs. A key that the queue has is not added again |
+//! | `replace` | It puts a new job in the place of one that waits, with the same number |
 //! | `take` | It locks the next job for a worker. A lock that ended frees its job |
 //! | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until `MOST_FAILURES` attempts |
 //! | `release` | It frees the job of a worker that was cancelled. This is no failure, and no attempt |
 //! | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
+//! | `after` | It lists the jobs that came after a job, by a part of their data |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
 //! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
 //! | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
@@ -63,6 +65,8 @@ pub struct Job {
     pub data: Value,
     /// The key of `locked`, `complete` and `fail`.
     pub lock_token: Option<String>,
+    /// What `complete` got. A job that has no end, or that failed, has none.
+    pub result: Option<Value>,
 }
 
 /// Makes the tables. They have a list of migrations of their own, so the app can have its own list too.
@@ -91,6 +95,33 @@ pub async fn add(db: &mut PgConnection, queue: &str, jobs: &[NewJob]) -> sqlx::R
     Ok(added.rows_affected())
 }
 
+/// Puts a new job in the place of the job `id`, which keeps its number and its turn. Its time is that of now.
+///
+/// `false`, and no change: a worker has that job, it has an end, or the queue has the new key.
+pub async fn replace(
+    db: &mut PgConnection,
+    queue: &str,
+    id: i64,
+    new: &NewJob,
+) -> sqlx::Result<bool> {
+    // A worker that lost its lock must not end the new job.
+    let replaced = sqlx::query!(
+        r#"UPDATE jobs SET name = $3, key = $4, "group" = $5, priority = $6, data = $7, attempts = 0, error = NULL,
+               lock_token = NULL, locked_by = NULL, locked_until = NULL, taken_at = NULL, added_at = now()
+             WHERE queue = $1 AND id = $2 AND finished_at IS NULL
+               AND (locked_until IS NULL OR locked_until <= now())
+               AND NOT EXISTS (SELECT FROM jobs AS other WHERE other.queue = $1 AND other.key = $4)"#,
+        queue,
+        id,
+        new.name,
+        new.key,
+        new.group,
+        new.priority,
+        new.data,
+    );
+    Ok(replaced.execute(db).await?.rows_affected() > 0)
+}
+
 /// Locks the next job for `worker`, for the time `lock`. With a `name`, only a job with it.
 pub async fn take(
     db: &mut PgConnection,
@@ -112,7 +143,7 @@ pub async fn take(
                      SELECT FROM paused_groups AS paused
                        WHERE paused.queue = job.queue AND paused."group" = job."group")
                  ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-             RETURNING id, queue, name, "group", data, lock_token"#,
+             RETURNING id, queue, name, "group", data, lock_token, result"#,
         token()?,
         worker,
         lock.as_secs_f64(),
@@ -127,7 +158,7 @@ pub async fn take(
 pub async fn locked(db: &mut PgConnection, token: &str) -> sqlx::Result<Option<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token
+        r#"SELECT id, queue, name, "group", data, lock_token, result
              FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE"#,
         token,
     )
@@ -174,10 +205,35 @@ pub async fn release(db: &mut PgConnection, queue: &str, id: i64) -> sqlx::Resul
 pub async fn open(db: &mut PgConnection, queue: &str, name: &str) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token
+        r#"SELECT id, queue, name, "group", data, lock_token, result
              FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL ORDER BY id"#,
         queue,
         name,
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// The jobs with this name that came after the job `id`, that did not fail, and whose data has all of `part`. The newest one is the last.
+///
+/// It holds their rows until the end of the transaction: a worker that ends one of them at the same moment is before or after you.
+pub async fn after(
+    db: &mut PgConnection,
+    queue: &str,
+    id: i64,
+    name: &str,
+    part: &Value,
+) -> sqlx::Result<Vec<Job>> {
+    sqlx::query_as!(
+        Job,
+        r#"SELECT id, queue, name, "group", data, lock_token, result
+             FROM jobs WHERE queue = $1 AND id > $2 AND name = $3 AND data @> $4
+               AND (finished_at IS NULL OR result IS NOT NULL)
+             ORDER BY id FOR UPDATE"#,
+        queue,
+        id,
+        name,
+        part,
     )
     .fetch_all(db)
     .await

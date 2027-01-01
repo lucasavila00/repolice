@@ -121,6 +121,34 @@ async fn a_group_can_stop_and_a_waiting_job_can_go(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_new_job_takes_the_place_of_one_that_waits(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    add(db, "q", &[job("mail", "a", 0), job("mail", "b", 0), job("mail", "c", 0)]).await.unwrap();
+    let ids: Vec<_> = open(db, "q", "mail").await.unwrap().iter().map(|job| job.id).collect();
+    assert!(replace(db, "q", ids[0], &job("mail", "a2", 0)).await.unwrap());
+    // The queue has the key, or the job is of another queue.
+    assert!(!replace(db, "q", ids[0], &job("mail", "b", 0)).await.unwrap());
+    assert!(!replace(db, "other", ids[0], &job("mail", "x", 0)).await.unwrap());
+    // The lock of the first worker ended, and its job is another one now.
+    let (of, lost) = next(&pool, None, Duration::ZERO).await.unwrap();
+    assert_eq!(of, "a2");
+    assert!(replace(db, "q", ids[0], &job("mail", "a3", 0)).await.unwrap());
+    assert!(!complete(db, &lost, &json!(1)).await.unwrap());
+    let (of, token) = next(&pool, None, HOUR).await.unwrap();
+    assert_eq!(of, "a3");
+    assert!(!replace(db, "q", ids[0], &job("mail", "a4", 0)).await.unwrap());
+    complete(db, &token, &json!(1)).await.unwrap();
+    assert!(!replace(db, "q", ids[0], &job("mail", "a4", 0)).await.unwrap());
+
+    let newer = after(db, "q", ids[0], "mail", &json!({ "of": "c" })).await.unwrap();
+    assert_eq!(newer.iter().map(|job| job.id).collect::<Vec<_>>(), [ids[2]]);
+    let all = after(db, "q", 0, "mail", &json!({})).await.unwrap();
+    assert_eq!(all.iter().map(|job| job.id).collect::<Vec<_>>(), ids);
+    assert_eq!((&all[0].result, &all[1].result), (&Some(json!(1)), &None));
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_page_sees_the_state_of_each_job_and_how_fast_they_end(pool: PgPool) {
     migrate(&pool).await.unwrap();
     let db = &mut pool.acquire().await.unwrap();
