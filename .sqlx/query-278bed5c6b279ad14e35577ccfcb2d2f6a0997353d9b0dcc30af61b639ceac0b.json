@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reports SET state = 'closed', why = $2, reviewed_at = now()\n           WHERE repository = $1 AND state IN ('initial', 'right')\n             AND (rule, package) NOT IN (SELECT * FROM UNNEST($3::TEXT[], $4::TEXT[]))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "278bed5c6b279ad14e35577ccfcb2d2f6a0997353d9b0dcc30af61b639ceac0b"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM reports\n           WHERE repository = $1 AND rule = $2 AND package = $3\n             AND (state IN ('initial', 'right') OR (state = 'closed' AND id = ANY($4)))\n           ORDER BY id",
+  "query": "SELECT id FROM reports\n           WHERE repository = $1 AND rule = $2 AND package = $3\n             AND (state IN ('initial', 'right')\n               OR (id = ANY($4) AND (state = 'closed' OR rule_hash IS DISTINCT FROM $5)))\n           ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -20,12 +20,13 @@
         "Text",
         "Text",
         "Text",
-        "Int8Array"
+        "Int8Array",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "87f426ad36c9908c7b59defe9b146c1b3b76b5818db63aec28a6fd0195dbf54f"
+  "hash": "7ad3600b1a6fb891edfc1e0d09a96735f6464331a7fb5342ab6abb3fef62eb31"
 }

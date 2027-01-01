@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token\n             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL ORDER BY id",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = $2 AND finished_at IS NULL ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "lock_token"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "result",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "result"
+          }
+        }
       }
     ],
     "parameters": {
@@ -82,8 +93,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "32bd69af55cc843c1e0668dbdeec38428d3e49ce86d0081baa4aa41021bb8b91"
+  "hash": "676740119fd9d89b0a57c73443029724fbf6e68429b11a9c794124b64a532879"
 }

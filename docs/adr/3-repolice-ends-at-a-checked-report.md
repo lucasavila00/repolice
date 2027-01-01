@@ -13,6 +13,8 @@ Date: 2027-01-01. Status: accepted.
 - **The code changed**, for example with a correction. This needs no other text. Each change of a package adds a check, as before. Its review looks at the open reports of this package again, and closes those that are not true now.
 - **The repository has a judgement of the report.** This is how to close a report and not correct it. A judgement is a text that says why the code is right as it is. It is in the file `repolice-judgements.md` of the package, so it is a change of the package too. The review reads it, and closes the report when the judgement is good.
 
+**There is one exception: the package or the rule is not in the repository now.** No investigation can look at such a report again, so the next `repolice push` closes it, and its reason says so.
+
 **The repository that uses repolice has two things in its git: its rules and its judgements.** The reports are in the database of repolice.
 
 ## Why
@@ -24,9 +26,9 @@ Date: 2027-01-01. Status: accepted.
 ## What follows
 
 - The answer of a review task is right, wrong or closed, with the reason. It has no link.
-- A wrong report stops nothing: to find it is the work of the review. It stays in the database, and does not come back until its line or the sentence of the rule changes.
+- A wrong report stops nothing: to find it is the work of the review. It stays in the database, and comes back only when an investigation finds it again and the text of its rule changed after the verdict: an exception that made it wrong can go away.
 - A judgement has no number of a report. It names the rule and quotes the line, so a person who reads the repository understands it, and a new database changes nothing.
 - Any agent can read the checked reports, and do what its person wants with them.
 - There is no tool and no button to close a report.
 - A judgement is in git, so a pull request shows it, and people can discuss it there.
-- A report that no investigation closed stays open.
+- A report stays open until an investigation or this exception closes it.

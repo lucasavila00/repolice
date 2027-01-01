@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET name = $3, key = $4, \"group\" = $5, priority = $6, data = $7, attempts = 0, error = NULL,\n               lock_token = NULL, locked_by = NULL, locked_until = NULL, taken_at = NULL, added_at = now()\n             WHERE queue = $1 AND id = $2 AND finished_at IS NULL\n               AND (locked_until IS NULL OR locked_until <= now())\n               AND NOT EXISTS (SELECT FROM jobs AS other WHERE other.queue = $1 AND other.key = $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bead3114a4606e50a32352fec3f9cfca98d16ac4de27c9e96754a7c9f6d250b1"
+}
