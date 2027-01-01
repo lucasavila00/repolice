@@ -195,6 +195,8 @@ async fn a_job_ends_with_its_last_lock(pool: PgPool) {
     assert!(seen.state == State::Failed && seen.error.is_some());
     assert!(!complete(db, &lost, &json!(1)).await.unwrap());
     assert!(open(db, "q", "mail").await.unwrap().is_empty());
+    assert_eq!(failed(db, "q", "mail", &json!({ "of": "a" })).await.unwrap().len(), 1);
+    assert!(failed(db, "q", "mail", &json!({ "of": "b" })).await.unwrap().is_empty());
 }
 
 #[sqlx::test(migrations = false)]

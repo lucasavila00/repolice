@@ -19,7 +19,7 @@ Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and t
 
 `take` asks the queue first, so the reviews are done before new places are searched. When no job waits, it asks the source: a function that the app gives to it, which says which job to make for this worker. `take` adds the job and locks it in one step. A queue that is paused asks no source. There is no system of plugins.
 
-**The checks are a table of `repolice-server`, and not jobs that wait.** To find places is not a list of work. It is a condition that we keep true: two different models looked at this rule and this package, as the code is now. Each commit makes it false again. A `suspect` job is one look of one model. It has one attempt: when it ends with no answer, the check still needs a look. The reviews are a list of work: each one is done one time.
+**The checks are a table of `repolice-server`, and not jobs that wait.** To find places is not a list of work. It is a condition that we keep true: two different models looked at this rule and this package, as the code is now. Each commit makes it false again. A `suspect` job is one look of one model. It has one attempt: when it ends with no answer, the check still needs a look. With only one model, no new place reaches a review. The reviews are a list of work: each one is done one time.
 
 **The server does no job.** It has the pages and MCP. A worker does the jobs. A worker is a loop: `take`, call the handler of the name, then say that the job is done or that it failed. There are two:
 

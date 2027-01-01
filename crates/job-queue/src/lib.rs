@@ -18,7 +18,7 @@
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until the number of attempts that it has |
 //! | `release` | It frees the job of a worker that was cancelled. This is no failure, and no attempt |
 //! | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
-//! | `after`, `completed` | They list the jobs that came after a job, and those that have a result, by a part of their data |
+//! | `after`, `completed`, `failed` | They list the jobs that came after a job, those that have a result, and those that ended with none, by a part of their data |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
 //! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
 //! | `view` | What a page shows: the jobs in parts, their number in each state, and how fast they end. `job-queue-board` is such a page |
@@ -290,6 +290,26 @@ pub async fn completed(
         Job,
         r#"SELECT id, queue, name, "group", data, lock_token, result
              FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NOT NULL
+             ORDER BY id"#,
+        queue,
+        name,
+        part,
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// The jobs with this name that ended with no result, and whose data has all of `part`. The newest one is the last.
+pub async fn failed(
+    db: &mut PgConnection,
+    queue: &str,
+    name: &str,
+    part: &Value,
+) -> sqlx::Result<Vec<Job>> {
+    sqlx::query_as!(
+        Job,
+        r#"SELECT id, queue, name, "group", data, lock_token, result
+             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NULL AND job_ended_at(jobs) IS NOT NULL
              ORDER BY id"#,
         queue,
         name,

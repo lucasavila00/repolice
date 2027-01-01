@@ -405,6 +405,50 @@ async fn a_model_that_stops_in_the_middle_did_no_look(database: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_check_that_a_model_failed_comes_after_the_others(database: PgPool) {
+    tables(&database).await;
+    let checks = ["a", "b"].map(|package| check("no-panic", package, "1"));
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let package = |task: &Taken| task.task.check.package.clone();
+    let bad = look(&database, ONE).await.unwrap();
+    assert_eq!(package(&bad), "a");
+    fail(&database, &bad.ticket, "no access").await.unwrap().unwrap();
+    // Another model gets the failed one as before.
+    let (one, two) = (look(&database, TWO).await.unwrap(), look(&database, TWO).await.unwrap());
+    assert_eq!((package(&one), package(&two)), ("a".to_owned(), "b".to_owned()));
+    fail(&database, &one.ticket, "no access").await.unwrap().unwrap();
+    answer(&database, &two, found(vec![])).await.unwrap();
+    // The other one comes first, also with more looks.
+    assert_eq!(package(&look(&database, ONE).await.unwrap()), "b");
+    assert_eq!(package(&look(&database, ONE).await.unwrap()), "a");
+}
+
+#[sqlx::test]
+async fn a_model_that_failed_a_check_three_times_does_not_get_it_again(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    // A cancelled agent is no failure.
+    look(&database, ONE).await.unwrap();
+    let sql = "SELECT id FROM jobs WHERE finished_at IS NULL";
+    let cancelled: i64 = sqlx::query_scalar(sql).fetch_one(&database).await.unwrap();
+    assert!(release(&database, SHOP, cancelled).await.unwrap());
+    let db = &mut *database.acquire().await.unwrap();
+    for _ in 0..3 {
+        let line = left(db, SHOP, ONE).await.unwrap().line;
+        assert!(line.contains("this model can look at 1 checks"), "{line}");
+        let task = look(&database, ONE).await.unwrap();
+        fail(&database, &task.ticket, "no access").await.unwrap().unwrap();
+    }
+    assert!(look(&database, ONE).await.is_none());
+    let line = left(db, SHOP, ONE).await.unwrap().line;
+    assert!(line.contains("1 checks need a look, this model can look at 0 checks"), "{line}");
+    assert!(look(&database, TWO).await.is_some());
+
+    push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
+    assert!(look(&database, ONE).await.is_some());
+}
+
+#[sqlx::test]
 async fn agents_at_the_same_time_look_at_different_checks(database: PgPool) {
     tables(&database).await;
     let checks = ["a", "b", "c", "d", "e"].map(|package| check("no-panic", package, "1"));
