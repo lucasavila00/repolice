@@ -24,8 +24,9 @@ A report is right also when a detail of it is wrong, such as its line, its examp
    - For what the program does: find the input and follow it through the code, or run it. A test that you write for this is not for the repository.
    - For what a package has: search the files that use the thing.
    - For a thing that is in more than one place: search the full repository. Name in `right` each place that the report does not have, because a correction that misses one does not reach the goal.
-4. A report with the state `right` or `closed` had a review before, and `why` is what it said. Look at the code again. When the line is gone, search for its problem in the package: with the same problem at another place, the report is still right. That nobody found it again is no proof.
-5. Send your answer with the tool `done` and the ticket: one outcome for each report, in the order of the reports. When it refuses the answer, it says why.
+4. Before you say `right`, try to show that the report is wrong. Does an earlier check, a type error or the compiler stop it? Do the docs that a user reads, a decision (ADR) or a line of "These do not break the rule" say that it is right as it is? When something speaks against the report and you still say `right`, name it, and say why it is not enough.
+5. A report with the state `right` or `closed` had a review before, and `why` is what it said. Look at the code again. When the line is gone, search for its problem in the package: with the same problem at another place, the report is still right. That nobody found it again is no proof.
+6. Send your answer with the tool `done` and the ticket: one outcome for each report, in the order of the reports. When it refuses the answer, it says why.
 
    ```json
    { "outcomes": [
@@ -34,5 +35,7 @@ A report is right also when a detail of it is wrong, such as its line, its examp
      { "closed": "`first` gives an `Option` now." }
    ] }
    ```
+
+**Write only what you saw in a file or in a run.** When you did not look, look now, or leave it out. "The command does not check this" is a claim too: find the place that shows it.
 
 Write each text for a person who does not know this code: one to three sentences, with one real example when there is one.
