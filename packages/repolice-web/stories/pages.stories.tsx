@@ -34,7 +34,7 @@ export const Reports: Story = {
 export const ReportsOfOneSentence: Story = {
   render: () => {
     const [sum] = sums(REPORTS);
-    const find = { package: sum?.package ?? null, rule: sum?.rule ?? null, sentence: sum?.sentence ?? null };
+    const find = { package: sum?.package, rule: sum?.rule, sentence: sum?.sentence };
     const rows = REPORTS.filter((report) => report.package === find.package && report.rule === find.rule);
     return (
       <PageStory

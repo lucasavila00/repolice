@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx!",
+    "stories/*.stories.tsx",
+    ".storybook/*.{ts,tsx}",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "test/*.test.{ts,tsx}"
+  ],
+  "project": ["**/*.{ts,tsx}"],
+  "ignore": ["src/contract.ts"],
+  "vite": false,
+  "vitest": false,
+  "storybook": false,
+  "ignoreDependencies": ["@inertiajs/core"]
+}

@@ -9,8 +9,6 @@ import { CodeText } from "../code-text.tsx";
 import type { Find, List, ReportRow, Sum, Verdict } from "../contract.ts";
 import { type Counts, VERDICTS, VerdictBadge, counts, open, packageKey, word } from "./verdict.tsx";
 
-type Bag = { readonly capabilities: Capabilities<AppInertia> };
-
 const isSet = (text: string | null | undefined): text is string => text != null && text !== "";
 
 /** The link of a look has no empty filter. */
@@ -18,13 +16,17 @@ const filled = (find: Find): Find =>
   Object.fromEntries(Object.entries(find).filter(([, value]) => value != null && value !== ""));
 
 /** If the sum is one of `find`. `but` is a filter that does not count, for the choices of that filter. */
-function fits(sum: Sum, find: Find, but?: "repository" | "package" | "rule"): boolean {
+function fits(sum: Sum, find: Find, but?: "repository" | "package" | "rule" | null | undefined): boolean {
   return (["repository", "package", "rule", "sentence"] as const).every(
     (name) => name === but || !isSet(find[name]) || find[name] === sum[name],
   );
 }
 
-function Filters({ capabilities, sums, find }: Bag & { readonly sums: readonly Sum[]; readonly find: Find }) {
+function Filters({
+  capabilities,
+  sums,
+  find,
+}: { readonly capabilities: Capabilities<AppInertia> } & { readonly sums: readonly Sum[]; readonly find: Find }) {
   const show = (next: Find): void =>
     navigate(
       capabilities,
@@ -39,7 +41,7 @@ function Filters({ capabilities, sums, find }: Bag & { readonly sums: readonly S
       <Select
         label={label}
         className="min-w-44 upto640:w-full"
-        items={[{ value: "", label: all }, ...[...names].sort().map((value) => ({ value, label: value }))]}
+        items={[{ value: "", label: all }, ...[...names].toSorted().map((value) => ({ value, label: value }))]}
         value={now ?? ""}
         // Another rule has other sentences.
         onValueChange={(value) => show(name === "rule" ? { rule: value, sentence: null } : { [name]: value })}
@@ -95,7 +97,10 @@ const sumText = (of: Counts): string =>
     .map((verdict) => `${thousands(of[verdict])} ${word(verdict).toLowerCase()}`)
     .join(" · ");
 
-function Finding({ capabilities, row }: Bag & { readonly row: ReportRow }) {
+function Finding({
+  capabilities,
+  row,
+}: { readonly capabilities: Capabilities<AppInertia> } & { readonly row: ReportRow }) {
   return (
     <li className="flex items-start gap-4 border-t border-kumo-line px-4 py-3 upto640:flex-col upto640:gap-2">
       <span className="w-28 flex-none">
@@ -119,7 +124,11 @@ function Finding({ capabilities, row }: Bag & { readonly row: ReportRow }) {
   );
 }
 
-export function Reports({ capabilities, list, find }: Bag & { readonly list: List; readonly find: Find }) {
+export function Reports({
+  capabilities,
+  list,
+  find,
+}: { readonly capabilities: Capabilities<AppInertia> } & { readonly list: List; readonly find: Find }) {
   const sums = list.sums.filter((sum) => fits(sum, find));
   const all = counts(sums);
   const shown = find.verdict == null ? open(all) : all[find.verdict];
@@ -132,7 +141,7 @@ export function Reports({ capabilities, list, find }: Bag & { readonly list: Lis
     ),
     nativeButton: false,
     render: (
-      // oxlint-disable-next-line jsx-a11y/anchor-has-content -- the tab puts its label in it
+      // oxlint-disable-next-line jsx-a11y-js/anchor-has-content -- the tab puts its label in it
       <a
         {...visitLink(capabilities, {
           to: "/reports",

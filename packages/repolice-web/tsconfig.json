@@ -9,8 +9,12 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "erasableSyntaxOnly": true,
@@ -18,5 +22,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "stories", ".storybook/*.ts", ".storybook/*.tsx", "*.config.ts"]
+  "include": ["src", "test", "stories", ".storybook/*.ts", ".storybook/*.tsx", "vite.config.ts", "vitest.config.ts"]
 }

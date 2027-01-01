@@ -1,11 +1,15 @@
 // The example data. The reports are those of a real run on aula, in reports.json.
 import type { Board, Finding, List, Sum, Verdict } from "../src/contract.ts";
+import { VERDICTS } from "../src/reports/verdict.tsx";
 import found from "./reports.json";
 
 const NOW = Date.parse("2027-01-01T15:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
 
-export const REPORTS: readonly Finding[] = found.map((report) => ({ ...report, verdict: report.verdict as Verdict }));
+export const REPORTS: readonly Finding[] = found.map((report) => ({
+  ...report,
+  verdict: VERDICTS.find((verdict) => verdict === report.verdict) ?? "initial",
+}));
 
 export const unreviewed = (reports: readonly Finding[]): readonly Finding[] =>
   reports.map((report) => ({ ...report, verdict: "initial", why: null, reviewedAt: null }));

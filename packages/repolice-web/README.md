@@ -27,7 +27,7 @@ When something in aula stops us, open a pull request there, and do not copy its 
 | `src/main.tsx`                   | The start in the browser                                                                                    |
 | `vite.config.ts`                 | The build: `dist/` has the files and the two HTML documents of the server                                   |
 
-`pnpm storybook` shows each page with example data, and with no server. Look there at each change of a page, in light, dark and on a phone. `pnpm run check` runs all checks, and `pnpm build` makes `dist/`. To see the pages, run `docker compose up --build` at the root of the repository.
+`pnpm storybook` shows each page with example data, and with no server. Look there at each change of a page, in light, dark and on a phone. The lint has the rules of aula: `lint/plugin.ts` is a copy of its plugin. `pnpm run check` runs all checks, and `pnpm build` makes `dist/`. To see the pages, run `docker compose up --build` at the root of the repository.
 
 ## Rules
 

@@ -12,7 +12,7 @@ import { type Counts, VERDICTS, color, counts, rightPercent, total, word } from 
 export interface Line {
   readonly key: string;
   readonly name: string;
-  readonly below?: string;
+  readonly below?: string | null | undefined;
   readonly find: Find;
   readonly sums: readonly Sum[];
 }
@@ -60,7 +60,7 @@ export function Breakdown({
   readonly lines: readonly Line[];
   readonly isDark: boolean;
 }) {
-  const rows = lines.map((line) => ({ ...line, of: counts(line.sums) })).sort((a, b) => total(b.of) - total(a.of));
+  const rows = lines.map((line) => ({ ...line, of: counts(line.sums) })).toSorted((a, b) => total(b.of) - total(a.of));
   const most = Math.max(1, ...rows.map(({ of }) => total(of)));
   return (
     <div className="max-h-[440px] overflow-y-auto">

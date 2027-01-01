@@ -77,11 +77,13 @@ Open http://localhost:8787, and sign in as `dev@example.com` with the password `
 | [`crates/job-queue`](crates/job-queue/README.md) | A job queue in Postgres, which knows nothing of repolice |
 | [`crates/repolice-server/prompts`](crates/repolice-server/prompts) | The prompts. They are a part of the server |
 
-Install Rust with [rustup](https://rustup.rs), [pnpm](https://pnpm.io) (for the pages, and for a test), [Node](https://nodejs.org) 24 or later, and `cargo install cargo-rdme`. CI runs these checks:
+Install Rust with [rustup](https://rustup.rs), [pnpm](https://pnpm.io) (for the pages, and for a test), [Node](https://nodejs.org) 24 or later, and `cargo install cargo-rdme cargo-shear`. CI runs these checks:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+cargo shear
 docker compose up --detach --wait postgres
 DATABASE_URL=postgres://repolice:dev@localhost:55432/repolice cargo test --workspace --locked
 cargo rdme --check    # in the folder of each crate

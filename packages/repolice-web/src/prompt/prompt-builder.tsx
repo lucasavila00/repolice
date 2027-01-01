@@ -27,7 +27,7 @@ export function PromptBuilder({
   const [work, setWork] = useState<Work>("suspect");
   const [values, setValues] = useState<Values>({ repository: repositories[0] ?? "", folder: "", most: "3" });
   const [more, setMore] = useState("");
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null | undefined>(null);
   const fields = FIELDS.filter((field) => uses(work, field));
   const missing = fields.filter((field) => problem(field, values[field]) != null);
   const text = missing.length === 0 ? promptText(work, values, more) : null;

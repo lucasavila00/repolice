@@ -33,11 +33,15 @@ export function Heatmap({
   readonly isDark: boolean;
 }) {
   const opens = sums.filter(({ verdict }) => verdict === "right" || verdict === "initial");
-  const packages = [...groups(opens, packageKey)].sort(byOpen).flatMap((group) => group.slice(0, 1));
-  const rules = [...groups(opens, ({ rule }) => rule)].sort(byOpen).map((group) => ({
-    rule: group[0]?.rule ?? "",
-    sentences: [...groups(group, sentenceKey)].sort(byOpen),
-  }));
+  const packages = groups(opens, packageKey)
+    .toSorted(byOpen)
+    .flatMap((group) => group.slice(0, 1));
+  const rules = groups(opens, ({ rule }) => rule)
+    .toSorted(byOpen)
+    .map((group) => ({
+      rule: group[0]?.rule ?? "",
+      sentences: groups(group, sentenceKey).toSorted(byOpen),
+    }));
   const cells = new Map(
     groups(opens, (sum) => `${sentenceKey(sum)} ${packageKey(sum)}`).map((group) => [
       group.map((sum) => `${sentenceKey(sum)} ${packageKey(sum)}`)[0],

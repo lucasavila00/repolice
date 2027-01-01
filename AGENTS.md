@@ -52,7 +52,7 @@ They use React, Inertia, Tailwind and Kumo, in the same way as aula. The tools a
 
 ## Checks
 
-The README has the commands that CI runs, in "Work on repolice". Run them all before you push. After a change of a query or a table, run `./queries.sh`.
+The README has the commands that CI runs, in "Work on repolice". Let CI run those that compile Rust: they load the computer of the owner. `pnpm install` in `packages/repolice-web` installs a git hook that runs the fast ones before each push. After a change of a query or a table, run `./queries.sh`.
 
 ## Text
 

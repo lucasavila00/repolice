@@ -22,8 +22,11 @@ export function long(seconds: number): string {
 export const about = (seconds: number): string =>
   seconds < 3600 ? long(Math.max(1, Math.round(seconds / 60)) * 60) : long(seconds);
 
+/** A time of the server as a number, in milliseconds. */
+export const instant = (time: string): number => new Date(time).getTime();
+
 /** How many seconds are between two times of the server. */
-export const between = (from: string, to: string): number => (Date.parse(to) - Date.parse(from)) / 1000;
+export const between = (from: string, to: string): number => (instant(to) - instant(from)) / 1000;
 
 /** How long ago, with one unit. */
 export function ago(time: string, now: string): string {
@@ -40,11 +43,10 @@ export function perHour(perSecond: number): string {
   return rate < 10 ? rate.toFixed(1) : thousands(Math.round(rate));
 }
 
-const CLOCK = new Intl.DateTimeFormat("en-GB", { timeStyle: "short" });
 const MOMENT = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium" });
 
 /** `14:05`, in the time zone of the person. */
-export const clock = (time: number): string => CLOCK.format(time);
+export const clock = (time: number): string => new Intl.DateTimeFormat("en-GB", { timeStyle: "short" }).format(time);
 
 /** `1 Jan 2027, 14:05:09`, in the time zone of the person. */
-export const moment = (time: string): string => MOMENT.format(Date.parse(time));
+export const moment = (time: string): string => MOMENT.format(instant(time));

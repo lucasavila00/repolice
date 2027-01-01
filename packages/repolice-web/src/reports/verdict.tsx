@@ -23,19 +23,15 @@ export function VerdictBadge({ verdict }: { readonly verdict: Verdict }) {
   );
 }
 
+const COLORS: Readonly<Record<Verdict, (isDark: boolean) => string>> = {
+  right: (isDark) => ChartPalette.categorical(0, isDark),
+  initial: (isDark) => ChartPalette.semantic("Disabled", isDark),
+  closed: (isDark) => ChartPalette.categorical(4, isDark),
+  wrong: (isDark) => ChartPalette.categorical(5, isDark),
+};
+
 /** The colour of a verdict in a chart. What has no review is grey: it has no result. */
-export function color(verdict: Verdict, isDark: boolean): string {
-  switch (verdict) {
-    case "right":
-      return ChartPalette.categorical(0, isDark);
-    case "initial":
-      return ChartPalette.semantic("Disabled", isDark);
-    case "closed":
-      return ChartPalette.categorical(4, isDark);
-    case "wrong":
-      return ChartPalette.categorical(5, isDark);
-  }
-}
+export const color = (verdict: Verdict, isDark: boolean): string => COLORS[verdict](isDark);
 
 export type Counts = Readonly<Record<Verdict, number>>;
 
@@ -51,7 +47,7 @@ export const total = (of: Counts): number => VERDICTS.reduce((sum, verdict) => s
 export const open = (of: Counts): number => of.right + of.initial;
 
 /** How many of the reviewed reports were right, in percent. A closed one was right before. Null: no review yet. */
-export function rightPercent(of: Counts): number | null {
+export function rightPercent(of: Counts): number | null | undefined {
   const reviewed = of.right + of.closed + of.wrong;
   return reviewed === 0 ? null : Math.round(((of.right + of.closed) * 100) / reviewed);
 }
