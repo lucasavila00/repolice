@@ -8,6 +8,6 @@ sql() { docker compose exec -T postgres psql --quiet --username repolice --set O
 sql --command 'DROP DATABASE IF EXISTS queries' --command 'CREATE DATABASE queries'
 cat crates/job-queue/migrations/*.sql crates/repolice-server/migrations/*.sql | sql --dbname queries
 rm -rf .sqlx && mkdir .sqlx
-touch crates/job-queue/src/lib.rs crates/job-queue/src/view.rs crates/job-queue-board/src/lib.rs crates/repolice-server/src/main.rs
+touch crates/job-queue/src/lib.rs crates/job-queue/src/view.rs crates/repolice-server/src/main.rs
 export DATABASE_URL=postgres://repolice:dev@localhost:55432/queries SQLX_OFFLINE_DIR=$PWD/.sqlx
 cargo check --package job-queue --package repolice-server --all-targets

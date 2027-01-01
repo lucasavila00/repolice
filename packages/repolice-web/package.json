@@ -1,0 +1,41 @@
+{
+  "name": "repolice-web",
+  "private": true,
+  "description": "The web app of repolice: the pages that a person sees, with React, Inertia and Kumo.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "parsers": "beff -p beff.json",
+    "build": "pnpm parsers && vite build --configLoader runner",
+    "check": "pnpm parsers && tsc --noEmit -p . && oxfmt --check . && oxlint --react-plugin --deny-warnings . && vitest run",
+    "format": "oxfmt ."
+  },
+  "dependencies": {
+    "@beff/client": "^1.0.1",
+    "@beff/diy": "^0.0.39",
+    "@cloudflare/kumo": "2.22.0",
+    "@inertiajs/core": "3.12.0",
+    "@inertiajs/react": "3.12.0",
+    "@phosphor-icons/react": "2.1.10",
+    "aula-inertia": "github:lucasavila00/aula#9cbb3d719ac17d2cd95545b2e72576689eb48325&path:/packages/aula-inertia",
+    "aula-ui": "github:lucasavila00/aula#9cbb3d719ac17d2cd95545b2e72576689eb48325&path:/packages/aula-ui",
+    "echarts": "^6.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@beff/cli": "^1.0.1",
+    "@types/node": "^24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "typescript": "7.1.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.4"
+  },
+  "packageManager": "pnpm@10.34.9"
+}

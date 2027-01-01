@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use aula_inertia::{Reply, away};
 use axum::extract::{Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -19,12 +20,12 @@ use url::form_urlencoded;
 use crate::answer::{Failure, found};
 use crate::issuer::{Issuer, Pending, Refused, SignInUrl};
 use crate::oauth;
-use crate::pages::say;
+use crate::pages::{SignOut, WebApp};
 use crate::paths::CALLBACK;
 use crate::sealed::{self, Use};
 use crate::secrets::random;
 use crate::server::Server;
-use crate::sign_in::Renewed;
+use crate::sign_in::{Person, Renewed};
 
 /// The cookie of a sign-in: a random value.
 const SESSION: &str = "repolice-session";
@@ -80,14 +81,14 @@ pub async fn callback(
     if let Some(error) = parameter(query, "error") {
         let issuer = &server.config.oidc_issuer_url;
         let reason = format!("the sign-in at {issuer} failed: {error}");
-        return Ok(say(StatusCode::FORBIDDEN, &reason));
+        return Ok(server.web_app.say(StatusCode::FORBIDDEN, &reason));
     }
     let Some(code) = parameter(query, "code") else {
-        return Ok(say(StatusCode::BAD_REQUEST, "the issuer gave no code"));
+        return Ok(server.web_app.say(StatusCode::BAD_REQUEST, "the issuer gave no code"));
     };
     let started = match server.start(code, login.pending).await? {
         Ok(started) => started,
-        Err(Refused(reason)) => return Ok(say(StatusCode::FORBIDDEN, &reason)),
+        Err(Refused(reason)) => return Ok(server.web_app.say(StatusCode::FORBIDDEN, &reason)),
     };
     let session = random()?;
     let mut change = server.database.begin().await?;
@@ -103,19 +104,21 @@ pub async fn callback(
     Ok(answer)
 }
 
-/// The button **Sign out**: ends the sign-in of the browser here, then sends the browser to the issuer to sign out there. It
+/// The action **Sign out**: ends the sign-in of the browser here, then sends the browser to the issuer to sign out there. It
 /// comes back to `/`. With an issuer that has no sign-out, it goes to `/` at once.
 pub async fn sign_out(
-    State(server): State<Arc<Server>>,
-    headers: HeaderMap,
-) -> Result<Response, Failure> {
-    if let Some(id) = server.session(&headers).await? {
+    WebApp(server): WebApp,
+    _: Person,
+    request: aula_inertia::Request,
+    _: SignOut,
+) -> Result<Reply, Reply> {
+    if let Some(id) = server.session(&request.headers).await? {
         server.end(id).await?;
     }
+    let mut headers = HeaderMap::new();
+    set_cookie(&server, &mut headers, SESSION, "", "/", 0)?;
     let end = Issuer::discover(&server).await?.sign_out();
-    let mut answer = found(end.as_ref().map_or("/", |url| url.as_str()))?;
-    set_cookie(&server, answer.headers_mut(), SESSION, "", "/", 0)?;
-    Ok(answer)
+    Ok(away(end.map_or_else(|| "/".to_owned(), String::from), headers))
 }
 
 impl Server {

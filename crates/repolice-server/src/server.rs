@@ -16,6 +16,7 @@ use crate::answer::{Failure, text};
 use crate::config::Config;
 use crate::issuer::Discovery;
 use crate::paths::{AUTHORIZE, CALLBACK, MCP, OAUTH_RESOURCE, OAUTH_SERVER, REGISTER, TOKEN};
+use crate::web_app::{self, WebApp};
 use crate::{mcp, oauth, pages, push, session};
 
 pub struct Server {
@@ -26,10 +27,11 @@ pub struct Server {
     /// What the issuer says of itself.
     pub discovery: Discovery,
     pub tools: mcp::Service,
+    pub web_app: WebApp,
 }
 
 impl Server {
-    pub fn new(config: Config, database: PgPool) -> Result<Arc<Self>, Failure> {
+    pub fn new(config: Config, web_app: WebApp, database: PgPool) -> Result<Arc<Self>, Failure> {
         let config = Arc::new(config);
         // A server closes a connection that has no request for some seconds, and a request that is sent at that moment is
         // lost. So a request never uses a connection that was idle for more than one second.
@@ -39,6 +41,7 @@ impl Server {
             discovery: Discovery::default(),
             tools: mcp::service(&config, database.clone()),
             database,
+            web_app,
             config,
         }))
     }
@@ -46,13 +49,9 @@ impl Server {
 
 pub fn router(server: &Arc<Server>) -> Router {
     Router::new()
-        .route("/", get(pages::home))
-        .route("/jobs/{id}", get(pages::job))
-        .route("/pause", post(pages::pause))
-        .route("/connect", get(pages::connect))
+        .route("/app/{*path}", get(web_app::file))
         .route("/login", get(session::login))
         .route(CALLBACK, get(session::callback))
-        .route("/sign-out", post(session::sign_out))
         .route(OAUTH_SERVER, any(oauth::authorization_server))
         .route(OAUTH_RESOURCE, any(oauth::protected_resource))
         .route(AUTHORIZE, get(oauth::authorize).post(oauth::authorize))
@@ -61,6 +60,8 @@ pub fn router(server: &Arc<Server>) -> Router {
         .route(MCP, any(oauth::tools))
         .route("/push/{key}", post(push::push))
         .route("/health", get(health))
+        // The pages and their actions.
+        .fallback(pages::answer(server))
         .with_state(server.clone())
 }
 

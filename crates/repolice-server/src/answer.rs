@@ -4,6 +4,7 @@ use std::error::Error;
 use std::fmt;
 use std::iter::successors;
 
+use aula_inertia::{Reply, fault};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
@@ -36,6 +37,13 @@ pub struct Failure(pub Box<dyn Error + Send + Sync>);
 impl<E: Into<Box<dyn Error + Send + Sync>>> From<E> for Failure {
     fn from(error: E) -> Self {
         Self(error.into())
+    }
+}
+
+/// A handler of a page ends with it too.
+impl From<Failure> for Reply {
+    fn from(Failure(error): Failure) -> Self {
+        fault(error)
     }
 }
 
