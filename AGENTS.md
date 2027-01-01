@@ -62,6 +62,24 @@ They use React, Inertia, Tailwind and Kumo, in the same way as aula. The tools a
 
 The README has the commands that CI runs, in "Work on repolice". Let CI run those that compile Rust: they load the computer of the owner. `pnpm install` in `packages/repolice-web` installs a git hook that runs the fast ones before each push. After a change of a query or a table, run `./queries.sh`.
 
+## Worktrees
+
+A new worktree needs a long `pnpm install` and a cold Rust build. Reuse one instead, as in aula.
+
+1. The coordinator gives each agent a worktree in its brief. A worktree is free when its agent is done.
+2. The agent starts its branch in that worktree, then installs:
+
+   ```sh
+   git fetch origin main && git switch -c <branch> origin/main
+   (cd packages/repolice-web && pnpm install)
+   ```
+
+   `pnpm install` is fast in a used worktree, and Cargo reuses `target/`.
+3. The agent works only in its worktree, and pushes all of its work.
+4. Make a new worktree only when every worktree has an agent. Name it by a slot number, not by its task: `../repolice-pool/1`, `../repolice-pool/2`. The branch changes; the slot stays.
+
+Cargo keeps the files of old builds in `target/`. To get the disk space back, run `cargo clean` in a worktree that no agent uses. Make no worktree in another place, such as a temporary folder: nobody cleans it.
+
 ## Text
 
 Write docs, comments and issues in Simplified Technical English: short sentences, simple words, and no word that only we know.
