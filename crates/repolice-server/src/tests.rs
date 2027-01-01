@@ -1,5 +1,7 @@
 //! Stories of the tasks, each in a new database.
 
+use std::slice::from_ref;
+
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use repolice_core::{Check, Checks};
@@ -419,7 +421,7 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
     tables(&database).await;
     let list = check("no-panic", "crates/list", "1");
     let gone = [check("no-panic", "crates/text", "1"), check("no-copy", "crates/list", "1")];
-    push(&database, SHOP, "c1", &[&[list.clone()], &gone[..]].concat()).await.unwrap();
+    push(&database, SHOP, "c1", &[from_ref(&list), &gone[..]].concat()).await.unwrap();
     for _ in 0..3 {
         let task = next(&database, Some(Kind::Suspect)).await.unwrap();
         answer(&database, &task, found(vec![place("a.rs")])).await.unwrap();
@@ -439,7 +441,7 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
 
     // With no checks, and with a push of another repository, nothing closes.
     push(&database, SHOP, "c2", &[]).await.unwrap();
-    push(&database, "acme/other", "c2", std::slice::from_ref(&list)).await.unwrap();
+    push(&database, "acme/other", "c2", from_ref(&list)).await.unwrap();
     assert_eq!(open().await, all);
 
     push(&database, SHOP, "c3", &[list]).await.unwrap();
