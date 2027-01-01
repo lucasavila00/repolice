@@ -16,6 +16,7 @@ import { pages } from "./pages.tsx";
 const capabilities = Capabilities.create<AppCapability>({
   inertia: inertia(app, router, () => window.location.href),
   mode: mode(window),
+  clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
 });
 
 const element = document.getElementById("app");

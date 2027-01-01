@@ -23,7 +23,7 @@ the answer back. A person signs in with the OIDC issuer of the install, and sees
 
 | Path | Who calls it |
 | --- | --- |
-| `/`, `/jobs/<number>`, `/connect` | A person: the pages of `packages/repolice-web`, with Inertia |
+| `/`, `/reports`, `/reports/<number>`, `/queue`, `/jobs/<number>`, `/connect` | A person: the pages of `packages/repolice-web`, with Inertia |
 | `/actions/…` | These pages: a person stops and starts the tasks of a repository, and signs out |
 | `/app/…` | The browser: the files of the web app |
 | `/mcp` | An AI, with a token of this server |

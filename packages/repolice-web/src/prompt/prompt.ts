@@ -1,0 +1,85 @@
+// The prompts for an AI that uses repolice. They say what an AI does not do by itself: one new subagent for each task, and
+// when to stop (`AGENTS.md`, "How to prompt another AI").
+
+export type Work = "push" | "suspect" | "review" | "reports";
+
+export const WORKS: readonly { readonly work: Work; readonly name: string; readonly about: string }[] = [
+  { work: "push", name: "1. Add the checks", about: "Adds a task for each rule and package that changed." },
+  { work: "suspect", name: "2. Find", about: "Finds the places that can break a rule. A cheap model is enough." },
+  { work: "review", name: "3. Review", about: "Says which reports are right. Use a strong model." },
+  { work: "reports", name: "4. Read the result", about: "Shows you the checked reports." },
+];
+
+export interface Values {
+  readonly repository: string;
+  readonly folder: string;
+  readonly most: string;
+}
+
+export const FIELDS = ["repository", "folder", "most"] as const satisfies readonly (keyof Values)[];
+
+type Field = (typeof FIELDS)[number];
+
+/** A part of a prompt: a text, or the place of a value. */
+export type Part = string | { readonly field: Field };
+
+const at = (field: Field): Part => ({ field });
+
+function tasks(kind: "suspect" | "review"): readonly Part[] {
+  const other = kind === "suspect" ? "review" : "suspect";
+  return [
+    "First bring ",
+    at("folder"),
+    " to the newest commit of the main branch. If it has changes with no commit, stop and tell me.\n\n",
+    `Then do the ${kind} tasks of repolice for `,
+    at("repository"),
+    " until the queue is empty. ",
+    "Do each task in its own new subagent, at most ",
+    at("most"),
+    " at the same time.\n\n",
+    `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}), reads the code in `,
+    at("folder"),
+    ", changes no file, calls done, and answers you in one line.\n\n",
+    `You take no task and read no code. Do no ${other} tasks. Commit nothing and open no pull request: the result is in the queue.`,
+  ];
+}
+
+export const PROMPTS: Readonly<Record<Work, readonly Part[]>> = {
+  push: [
+    "Add the checks of ",
+    at("repository"),
+    " to repolice. In ",
+    at("folder"),
+    ", go to the newest commit of the main branch. If it has changes with no commit, stop and tell me. ",
+    "Then call push of the MCP server repolice, run the command that it gives, and tell me how many tasks are new. Do no task.",
+  ],
+  suspect: tasks("suspect"),
+  review: tasks("review"),
+  reports: [
+    "Call reports of the MCP server repolice for ",
+    at("repository"),
+    ", and show me the checked reports: first a table with the number for each package, and then the five most important ones, each with its file and what is wrong. Change nothing.",
+  ],
+};
+
+export const uses = (work: Work, field: Field): boolean =>
+  PROMPTS[work].some((part) => typeof part !== "string" && part.field === field);
+
+/** What is wrong with a value. Null: it is good. */
+export function problem(field: Field, value: string): string | null {
+  switch (field) {
+    case "repository":
+      if (value.trim() === "") return "Write the repository.";
+      return /^[\w.-]+\/[\w.-]+$/.test(value.trim()) ? null : "Write it as owner/name.";
+    case "folder":
+      return value.trim() === "" ? "Write the folder of your checkout." : null;
+    case "most":
+      return /^[1-9]\d?$/.test(value.trim()) ? null : "Write a number from 1 to 99.";
+  }
+}
+
+/** The text of the prompt. Call it only when no value has a problem. */
+export function promptText(work: Work, values: Values, more: string): string {
+  const text = PROMPTS[work].map((part) => (typeof part === "string" ? part : values[part.field].trim())).join("");
+  return more.trim() === "" ? text : `${text}\n\n${more.trim()}`;
+}

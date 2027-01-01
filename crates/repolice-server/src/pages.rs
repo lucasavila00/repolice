@@ -20,6 +20,7 @@ use url::{Url, form_urlencoded};
 use self::routes::Handlers;
 use crate::answer::Failure;
 use crate::paths::MCP;
+use crate::reports::{self, Find, Finding, List, Of, Sum};
 use crate::server::Server;
 use crate::session;
 use crate::sign_in::{Person, Renewed};
@@ -45,12 +46,18 @@ impl Who {
 
 #[allow(dead_code, reason = "the macro makes more than a small app uses")]
 mod routes {
-    use super::{ConnectProps, JobPath, JobProps, Look, PauseQueue, QueueProps, SignOut, Who, who};
+    use super::{
+        ConnectProps, Find, JobPath, JobProps, Look, Of, OverviewProps, PauseQueue, QueueProps,
+        ReportProps, ReportsProps, SignOut, Who, who,
+    };
 
     aula_inertia::routes! {
         scope who: SignedIn, cache: Nobody {
-            page "/" => QUEUE(query: Look) -> QueueProps;
+            page "/queue" => QUEUE(query: Look) -> QueueProps;
             page "/jobs/{id}" => JOB(path: JobPath) -> JobProps;
+            page "/" => OVERVIEW(query: Of) -> OverviewProps;
+            page "/reports" => REPORTS(query: Find) -> ReportsProps;
+            page "/reports/{id}" => REPORT(path: JobPath) -> ReportProps;
             page "/connect" => CONNECT() -> ConnectProps;
             action "/actions/queue/pause" => PAUSE(body: PauseQueue);
             action "/actions/sign-out" => SIGN_OUT(body: SignOut);
@@ -58,6 +65,7 @@ mod routes {
     }
 }
 
+/// The number of a job or of a report.
 #[derive(Deserialize, Serialize, TS)]
 pub struct JobPath {
     id: i64,
@@ -98,7 +106,10 @@ macro_rules! components {
 components! {
     "Queue": QueueProps { email: String, board: Board, look: Look, }
     "Job": JobProps { email: String, job: Job, }
-    "Connect": ConnectProps { email: String, mcp: String, }
+    "Overview": OverviewProps { email: String, sums: Vec<Sum>, of: Of, }
+    "Reports": ReportsProps { email: String, list: List, find: Find, }
+    "Report": ReportProps { email: String, report: Finding, }
+    "Connect": ConnectProps { email: String, mcp: String, repositories: Vec<String>, }
     "Welcome": WelcomeProps { sign_in: String, }
     "Error": ErrorProps { status: u16, message: String, }
     "Authorize":
@@ -166,6 +177,9 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
     let handlers = Handlers::<WebApp> {
         QUEUE: page_handler(queue),
         JOB: page_handler(job),
+        OVERVIEW: page_handler(overview),
+        REPORTS: page_handler(reports),
+        REPORT: page_handler(report),
         CONNECT: page_handler(connect),
         PAUSE: action_handler(pause),
         SIGN_OUT: action_handler(session::sign_out),
@@ -188,7 +202,7 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
     })
 }
 
-/// `/`: the queue.
+/// `/queue`: the queue.
 async fn queue(
     WebApp(server): WebApp,
     person: Person,
@@ -213,6 +227,44 @@ async fn job(
     Ok(JobProps { email: person.email, job })
 }
 
+/// `/`: where the reports are, and how many were right.
+async fn overview(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    of: Of,
+) -> Result<OverviewProps, Reply> {
+    let sums = reports::sums(&server.database, of.repository.as_ref(), None).await?;
+    Ok(OverviewProps { email: person.email, sums, of })
+}
+
+/// `/reports`: the list of the reports.
+async fn reports(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    find: Find,
+) -> Result<ReportsProps, Reply> {
+    let list = reports::list(&server.database, &find).await?;
+    Ok(ReportsProps { email: person.email, list, find })
+}
+
+/// `/reports/<number>`: one report.
+async fn report(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    JobPath { id }: JobPath,
+    (): (),
+) -> Result<ReportProps, Reply> {
+    let report = reports::finding(&server.database, id).await?;
+    let report =
+        report.ok_or_else(|| failure(StatusCode::NOT_FOUND, "No report has this number."))?;
+    Ok(ReportProps { email: person.email, report })
+}
+
 /// `/connect`: how an AI uses the queue.
 async fn connect(
     WebApp(server): WebApp,
@@ -222,7 +274,10 @@ async fn connect(
     (): (),
 ) -> Result<ConnectProps, Reply> {
     let mcp = format!("{}{MCP}", server.config.app_url.url);
-    Ok(ConnectProps { email: person.email, mcp })
+    let kinds = job_queue::view::kinds(&mut *server.database.acquire().await?).await?;
+    let mut repositories: Vec<_> = kinds.into_iter().map(|kind| kind.queue).collect();
+    repositories.dedup();
+    Ok(ConnectProps { email: person.email, mcp, repositories })
 }
 
 /// Stops or starts a queue, and shows the page of the person again.

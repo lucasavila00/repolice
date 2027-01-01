@@ -1,10 +1,11 @@
 // The page of a queue, like Bull Board. It knows a queue, a name, a state and JSON, and not what a job means. The app gives it
 // the data, the links and what the button of a queue does.
 import { Button, Empty, Input, LayerCard, LinkButton, Meter, Pagination, Select, Table, Tabs } from "@cloudflare/kumo";
-import { type MouseEvent, type ReactNode, Suspense, lazy } from "react";
+import { type MouseEvent, Suspense, lazy } from "react";
 
 import type { Board as BoardData, Look, Queue, Row, State } from "../contract.ts";
 import { STATES, StateBadge } from "./state.tsx";
+import { Tile } from "./tile.tsx";
 import { about, ago, between, long, moment, perHour, thousands } from "./texts.ts";
 
 const EndedChart = lazy(() => import("./chart.tsx"));
@@ -93,24 +94,6 @@ function Control({ queue, onPause, isPausing }: { readonly queue: Queue } & Pick
       >
         {isPaused ? "Resume" : "Pause"}
       </Button>
-    </LayerCard>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  children,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <LayerCard className="flex flex-col gap-1 p-4">
-      <span className="text-kumo-subtle">{label}</span>
-      <strong className="text-[24px] leading-8 font-semibold tabular-nums">{value}</strong>
-      <span className="text-[13px] text-kumo-subtle">{children}</span>
     </LayerCard>
   );
 }

@@ -7,6 +7,8 @@
   "scripts": {
     "parsers": "beff -p beff.json",
     "build": "pnpm parsers && vite build --configLoader runner",
+    "storybook": "pnpm parsers && storybook dev --port 6006",
+    "build-storybook": "pnpm parsers && storybook build --output-dir storybook-static",
     "check": "pnpm parsers && tsc --noEmit -p . && oxfmt --check . && oxlint --react-plugin --deny-warnings . && vitest run",
     "format": "oxfmt ."
   },
@@ -25,11 +27,13 @@
   },
   "devDependencies": {
     "@beff/cli": "^1.0.1",
+    "@storybook/react-vite": "^11.1.2",
     "@types/node": "^24.19.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
+    "storybook": "^11.1.2",
     "typescript": "7.1.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

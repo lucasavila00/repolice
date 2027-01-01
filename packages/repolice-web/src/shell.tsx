@@ -7,16 +7,30 @@ import type { ReactNode } from "react";
 
 import type { AppInertia } from "./capabilities.ts";
 
-const LINK = "rounded-md px-2 py-1.5 font-medium text-kumo-default no-underline hover:bg-kumo-tint";
+const LINK =
+  "rounded-md px-2 py-1.5 font-medium text-kumo-subtle no-underline hover:bg-kumo-tint aria-[current]:bg-kumo-tint aria-[current]:text-kumo-default";
+
+const LINKS = [
+  ["/", "Overview"],
+  ["/reports", "Reports"],
+  ["/queue", "Queue"],
+  ["/connect", "Connect"],
+] as const;
+
+/** A part of the menu. */
+export type MenuPart = (typeof LINKS)[number][1];
 
 export function Shell({
   capabilities,
   title,
+  part,
   email,
   children,
 }: {
   readonly capabilities: Capabilities<AppInertia>;
   readonly title: string;
+  /** The part of the menu that the page is in. */
+  readonly part: MenuPart;
   readonly email: string;
   readonly children: ReactNode;
 }) {
@@ -27,15 +41,20 @@ export function Shell({
       <header className="border-b border-kumo-line bg-kumo-base">
         <div className="mx-auto flex min-h-12 max-w-[1360px] flex-wrap items-center gap-x-2 px-10 py-1.5 upto640:px-4">
           <strong className="mr-2">repolice</strong>
-          <nav className="flex flex-1 gap-1 whitespace-nowrap">
-            <InertiaLink capabilities={capabilities} to="/" className={LINK}>
-              Queue
-            </InertiaLink>
-            <InertiaLink capabilities={capabilities} to="/connect" className={LINK}>
-              Connect an AI
-            </InertiaLink>
+          <nav className="flex flex-1 gap-1 whitespace-nowrap upto640:-mx-2 upto640:order-last upto640:basis-full">
+            {LINKS.map(([to, name]) => (
+              <InertiaLink
+                key={to}
+                capabilities={capabilities}
+                to={to}
+                aria-current={name === part ? "page" : undefined}
+                className={LINK}
+              >
+                {name}
+              </InertiaLink>
+            ))}
           </nav>
-          <span className="truncate text-kumo-subtle">{email}</span>
+          <span className="min-w-0 truncate text-kumo-subtle upto640:flex-1 upto640:text-right">{email}</span>
           <Button variant="ghost" disabled={signOut.pending} onClick={() => void signOut.submit({})}>
             Sign out
           </Button>
