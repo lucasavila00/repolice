@@ -115,7 +115,7 @@ async fn a_group_can_stop_and_a_waiting_job_can_go(pool: PgPool) {
     resume(db, "q", "mail").await.unwrap();
     assert_eq!(next(&pool, None, HOUR).await.unwrap().0, "a");
 
-    let open = open(db, "q", "mail").await.unwrap();
+    let open = open(db, "q", &["mail"]).await.unwrap();
     assert_eq!(open.iter().map(|job| &job.data["of"]).collect::<Vec<_>>(), ["a", "b"]);
     let ids: Vec<_> = all(&pool).await.iter().map(|job| job.id).collect();
     // The job that a worker has stays.
@@ -128,7 +128,7 @@ async fn jobs_are_found_by_a_part_of_their_data(pool: PgPool) {
     migrate(&pool).await.unwrap();
     let db = &mut pool.acquire().await.unwrap();
     add(db, "q", &[job("mail", "a", 0), job("mail", "b", 0), job("mail", "c", 0)]).await.unwrap();
-    let ids: Vec<_> = open(db, "q", "mail").await.unwrap().iter().map(|job| job.id).collect();
+    let ids: Vec<_> = open(db, "q", &["mail"]).await.unwrap().iter().map(|job| job.id).collect();
     let (_, token) = next(&pool, None, HOUR).await.unwrap();
     complete(db, &token, &json!(1)).await.unwrap();
 
@@ -141,9 +141,9 @@ async fn jobs_are_found_by_a_part_of_their_data(pool: PgPool) {
     let (_, token) = next(&pool, None, HOUR).await.unwrap();
     set_data(db, &token, &json!({ "of": "b", "more": 1 })).await.unwrap();
     assert_eq!(locked(db, &token).await.unwrap().unwrap().data["more"], 1);
-    assert!(completed(db, "q", "mail", &json!({ "of": "b" })).await.unwrap().is_empty());
+    assert!(completed(db, "q", &["mail"], &json!({ "of": "b" })).await.unwrap().is_empty());
     complete(db, &token, &json!(2)).await.unwrap();
-    let ended = completed(db, "q", "mail", &json!({ "of": "b" })).await.unwrap();
+    let ended = completed(db, "q", &["mail"], &json!({ "of": "b" })).await.unwrap();
     assert_eq!(ended.iter().map(|job| job.id).collect::<Vec<_>>(), [ids[1]]);
 }
 
@@ -194,9 +194,9 @@ async fn a_job_ends_with_its_last_lock(pool: PgPool) {
     let seen = all(&pool).await.remove(0);
     assert!(seen.state == State::Failed && seen.error.is_some());
     assert!(!complete(db, &lost, &json!(1)).await.unwrap());
-    assert!(open(db, "q", "mail").await.unwrap().is_empty());
-    assert_eq!(failed(db, "q", "mail", &json!({ "of": "a" })).await.unwrap().len(), 1);
-    assert!(failed(db, "q", "mail", &json!({ "of": "b" })).await.unwrap().is_empty());
+    assert!(open(db, "q", &["mail"]).await.unwrap().is_empty());
+    assert_eq!(failed(db, "q", &["mail"], &json!({ "of": "a" })).await.unwrap().len(), 1);
+    assert!(failed(db, "q", &["mail"], &json!({ "of": "b" })).await.unwrap().is_empty());
 }
 
 #[sqlx::test(migrations = false)]

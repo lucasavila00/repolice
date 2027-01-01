@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = $2 AND job_ended_at(jobs) IS NULL ORDER BY id",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = ANY($2) AND job_ended_at(jobs) IS NULL ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -84,7 +84,7 @@
     "parameters": {
       "Left": [
         "Text",
-        "Text"
+        "TextArray"
       ]
     },
     "nullable": [
@@ -97,5 +97,5 @@
       true
     ]
   },
-  "hash": "55bc17af635ee6e29eb74469cfca2e3fbccebec6edbc91334e58fd1eb3d7e359"
+  "hash": "b27b69118005a1007030b5ed7ad6e66d02b3f982fd06e64a9df1639af4f39403"
 }

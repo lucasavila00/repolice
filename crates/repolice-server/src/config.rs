@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use url::Url;
 
 use crate::answer::Failure;
+use crate::models::Models;
 
 pub struct Config {
     /// The folder of the built web app.
@@ -20,6 +21,8 @@ pub struct Config {
     pub client_secret: String,
     /// The keys of all that the server seals come from it.
     pub token_signing_secret: String,
+    /// Which model can do which kind of task.
+    pub models: Models,
 }
 
 /// The origin of a URL.
@@ -60,6 +63,7 @@ impl Config {
             oidc_client_id: variable("OIDC_CLIENT_ID")?,
             client_secret: variable("OIDC_CLIENT_SECRET")?,
             token_signing_secret,
+            models: Models::read()?,
         })
     }
 }

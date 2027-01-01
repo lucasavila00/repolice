@@ -217,7 +217,7 @@ name: string,
 isPaused: boolean, };
 
 /**
- * `need_look`: the checks that still need a look. No job waits for them.
+ * `need_look`: the checks that need a suspect look. No job waits for them.
  */
 export type QueueProps = { email: string, repositories: ReadonlyArray<string>, needLook: number, board: Board, look: Look, };
 
@@ -239,7 +239,7 @@ export type Repository = { name: string,
  */
 isPaused: boolean, 
 /**
- * The checks that still need a look. Each look is a task that an AI gets when it asks.
+ * The checks that need a suspect look. Each look is a task that an AI gets when it asks.
  */
 needLook: number, 
 /**

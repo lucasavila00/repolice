@@ -13,10 +13,10 @@
 //!
 //! | MCP tool | What it does |
 //! | --- | --- |
-//! | `push` | It gives a command, `repolice push <url>`, which finds the checks in a checkout and sends them here. The URL works for five minutes. A check is a rule and a package, a row of the table `checks`. When the rule or the package changed, the check needs new looks. When one of them is not there now, the check goes away, and its open reports close. A package that did not change for three hours gets full looks after the looks at its changes |
-//! | `take` | It gives the next task of a repository and its prompt, for the model of the AI. First the `review` and `decide` tasks that wait. With none, it makes a `suspect` task: one look at the check with the fewest looks that this model did not look at. The look is about what changed in the package after the last look of this model. It is about the full package when this model never looked at it with this text of the rule. Nobody else gets the task for two hours |
-//! | `done` | It checks the form of the answer and saves it. The places of a `suspect` task become reports. When two different models looked at the check, the open reports of this rule and package become a `review` task, which two AIs do. A model that looks later adds a review only for its new places. The reports on which the two reviews do not agree become a `decide` task, for a strong model. A report that was wrong comes back only when it is found again and the text of its rule changed. When the rule or the package changed during a look, its places are saved and the look does not count |
-//! | `fail` | It ends the work on a task with the reason. A `suspect` task ends, and its check still needs a look. The same model gets this check after all the others, and after three failures not before its code changes. Another task is for another AI, and ends after three attempts |
+//! | `push` | It gives a command, `repolice push <url>`, which finds the checks in a checkout and sends them here. The URL works for five minutes. A check is a rule and a package, a row of the table `checks`. When the rule or the package changed, the check needs a new look. When one of them is not there now, the check goes away, and its open reports close. A package that did not change for three hours gets a full look after the look at its changes |
+//! | `take` | It gives the next task of a repository and its prompt, for the model of the AI. First the `review` and `decide` tasks that wait. With none, it makes a `suspect` task, for a check that waits for this look. A model of the list for hints gets a `hint` task: the same search, at the check with the fewest looks that this model did not look at. A look is about what changed in the package after the last look of this model. It is about the full package when this model never looked at it with this text of the rule. Nobody else gets the task for two hours. It refuses a model that is not registered, and a kind that the model cannot do |
+//! | `done` | It checks the form of the answer and saves it. The places of a `suspect` or a `hint` task become reports. After the `suspect` task, the open reports of this rule and package become a `review` task, which is done two times. A hint moves nothing: its places wait for this review, and when it comes later, its new places have a review of their own. The reports on which the two reviews do not agree become a `decide` task. A report that was wrong comes back only when it is found again and the text of its rule changed. When the rule or the package changed during a look, its places are saved and the look does not count |
+//! | `fail` | It ends the work on a task with the reason. A `suspect` or a `hint` task ends, and its check still needs the look. The same model gets this check after all the others, and after three failures not before its code changes. Another task is for another AI, and ends after three attempts |
 //! | `release` | It frees the task of a cancelled agent, by its number. The old ticket stops, and this is no failure |
 //! | `reports` | It lists the checked reports that are open |
 //!
@@ -38,6 +38,10 @@
 //! `docker compose up` at the root of this repository starts it with Postgres and Keycloak. `compose.yaml` has each variable of
 //! the environment.
 //!
+//! Four variables say which models can do which kind of task: `HINT_MODELS`, `SUSPECT_MODELS`, `REVIEW_MODELS` and `DECIDE_MODELS`.
+//! Each one is a list of exact names, in lower case, with commas between them. A list permits only its own kind, and a model that is
+//! in no list gets no task. The server does not start when a list is missing or has a mistake.
+//!
 //! The web framework is `aula-inertia`, of the same repository. `src/pages.rs` declares each page and action, with its types. After a
 //! change there, run `./contract.sh` at the root of this repository: it writes the types for the browser.
 //!
@@ -49,6 +53,7 @@ mod checks;
 mod config;
 mod issuer;
 mod mcp;
+mod models;
 mod oauth;
 mod pages;
 mod paths;

@@ -1,5 +1,5 @@
--- The checks: each rule and package of a repository, as the last push saw them, and which models looked at them. A `suspect` job is
--- one look. It is made only when a model asks for one.
+-- The checks: each rule and package of a repository, as the last push saw them, and which models looked at them. A `suspect` or a
+-- `hint` job is one look. It is made only when a model asks for one.
 CREATE TABLE checks (
   repository TEXT NOT NULL,
   rule TEXT NOT NULL,
@@ -9,9 +9,11 @@ CREATE TABLE checks (
   commit TEXT NOT NULL,
   -- When a hash changed last.
   changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- The models that finished a look at these hashes.
-  looked_by TEXT[] NOT NULL DEFAULT '{}',
-  -- One of these looks was only about what changed. So a full one is due when the package is quiet.
+  -- The model that finished the `suspect` look at these hashes. With none, the check waits for one.
+  suspected_by TEXT,
+  -- The models that gave their hints at these hashes.
+  hinted_by TEXT[] NOT NULL DEFAULT '{}',
+  -- The `suspect` look was only about what changed. So a full one is due when the package is quiet.
   had_difference BOOLEAN NOT NULL DEFAULT false,
   -- The package is quiet: the looks that we want now are about the full package.
   is_full BOOLEAN NOT NULL DEFAULT false,
@@ -33,10 +35,10 @@ BEGIN
 
   -- The newest job of a rule and a package has the hashes of now. A full check that waits is still due, also when a check of the
   -- difference has its end at the same hashes.
-  INSERT INTO checks (repository, rule, package, rule_hash, package_hash, commit, changed_at, is_full, looked_by, had_difference)
+  INSERT INTO checks (repository, rule, package, rule_hash, package_hash, commit, changed_at, is_full, suspected_by, had_difference)
     SELECT newest.queue, newest.data->>'rule', newest.data->>'package', newest.data->>'rule_hash', newest.data->>'package_hash',
         newest.data->>'commit', newest.added_at, newest.is_full,
-        CASE WHEN look.data IS NULL THEN '{}'::TEXT[] ELSE ARRAY[only_model] END,
+        CASE WHEN look.data IS NOT NULL THEN only_model END,
         COALESCE(look.data ? 'base', false)
       FROM (
         SELECT DISTINCT ON (queue, data->>'rule', data->>'package') queue, data, added_at,

@@ -34,4 +34,4 @@ repolice always asks for the summary and the opinion, and refuses an answer with
 - **Few reports are not a bad sign.** After the code is corrected, a good rule keeps it good. Read the summaries and the opinions of the tasks with no report, to see if the agents did the work.
 - **When the owner says a goal again, it was lost.** Write it in the rule, and not in your memory or only in an issue.
 
-After a change of a rule, each package needs new looks from the next `repolice push`.
+After a change of a rule, each package needs a new look from the next `repolice push`.

@@ -22,6 +22,7 @@ use sqlx::PgPool;
 use crate::answer::Failure;
 use crate::checks::{self, Answer, Ended, Kind, Left, Report, Taken, Task};
 use crate::config::Config;
+use crate::models::model_name;
 use crate::push;
 use crate::sign_in::Person;
 
@@ -33,9 +34,9 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
     more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
     repolice, with the exact name of the model that you run on, do it, send the result with done, and answer with the line that \
-    done or take gives for it. That line says what is left: only this tells you that the queue is empty, or that the rest needs \
-    another model. You call no take and read no code yourself. Start the \
-    next subagent when one ends, until the person has what they asked for or the queue is empty. Run at most three at the same \
+    done or take gives for it. That line says what is left: only this tells you that the queue is empty. \
+    The server has a list of the models that can do each kind: when take refuses your model, tell the person, and try no other name. You call no take and read no code yourself. Start the \
+    next subagent when one ends, until the person has what they asked for, or a line starts with NO or REFUSED. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
     To fill the queue: call push, and run the command that it gives. \
     To see the result, which is the checked reports: call reports. \
@@ -79,9 +80,9 @@ struct PushInput {
 struct TakeInput {
     /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
-    /// The exact name of the model that you run on, as its provider writes it in the API, with its version. Examples: `deepseek-v4.1-flash-1214`, `claude-opus-5-6`. repolice gives each check to different models, so a wrong name gives you a check that your model did before. Write your own model: a subagent can run on another model than the AI that started it. Write no name of a tool or of an agent, such as `opencode`, and no short name, such as `opus`. What comes before a `/` and after a `:` does not count.
+    /// The exact name of the model that you run on, as its provider writes it in the API, with its version. Examples: `deepseek-v4.1-flash-1214`, `claude-opus-5-6`. It decides which tasks you get. The server knows only the models that a person registered, and refuses each other name: then do no task, tell the person, and do not try another name. Write your own model: a subagent can run on another model than the AI that started it. Write no name of a tool or of an agent, such as `opencode`, and no short name, such as `opus`. What comes before a `/` and after a `:` does not count.
     model: String,
-    /// Only tasks of this kind. suspect: find places, for a cheap model; different models look at the same check. review: check the reports of these places, for a cheap model; each one is done two times. decide: the reports on which the two reviews do not agree, for a strong model. With none, the next task of each kind.
+    /// Only tasks of this kind. suspect: find places. hint: find places too. review: check the reports of these places; each one is done two times. decide: the reports on which the two reviews do not agree. With none: the next task of the kinds that your model can do, and a hint when it can do only this.
     kind: Option<Kind>,
 }
 
@@ -135,7 +136,7 @@ impl ServerHandler for Tools {
         Ok(ListToolsResult::with_all_items(vec![
             tool::<PushInput>(
                 "push",
-                "Gives the command that sends the checks of a repository: each rule and package. You run it in a checkout of the repository. A check whose rule or package changed needs new looks. A package that did not change for three hours needs one more look of each model at all its code, after the looks at its changes.",
+                "Gives the command that sends the checks of a repository: each rule and package. You run it in a checkout of the repository. A check whose rule or package changed needs a new look. A package that did not change for three hours needs one more look at all its code, after the look at its changes.",
             ),
             tool::<TakeInput>(
                 "take",
@@ -220,14 +221,18 @@ impl Tools {
             Ok(input) => input,
             Err(why) => return Ok(Err(why)),
         };
-        let model = checks::model_name(&model);
+        let model = model_name(&model);
         if model.is_empty() {
             return Ok(Err(
                 "`model` has no name. Write the exact name of the model that you run on."
                     .to_owned(),
             ));
         }
-        let task = checks::take(&self.database, &repository, kind, &model, &person.email).await?;
+        let kinds = match self.config.models.kinds(kind, &model) {
+            Ok(kinds) => kinds,
+            Err(why) => return Ok(Err(why)),
+        };
+        let task = checks::take(&self.database, &repository, &kinds, &model, &person.email).await?;
         Ok(Ok(match task {
             Some(task) => told(&repository, &task)?,
             None if checks::is_paused(&self.database, &repository).await? => format!(
@@ -235,7 +240,11 @@ impl Tools {
             ),
             None => {
                 let db = &mut *self.database.acquire().await?;
-                no_task(kind, &model, &checks::left(db, &repository, &model).await?)
+                no_task(
+                    &kinds,
+                    &model,
+                    &checks::left(db, &self.config.models, &repository, &model).await?,
+                )
             }
         }))
     }
@@ -243,7 +252,8 @@ impl Tools {
     async fn done(&self, input: Map<String, Value>) -> Told {
         match read(input) {
             Ok(DoneInput { ticket, answer }) => {
-                let ended = checks::done(&self.database, &ticket, &answer).await?;
+                let ended =
+                    checks::done(&self.database, &self.config.models, &ticket, &answer).await?;
                 Ok(ended.map(|Ended { said, line }| {
                     format!("{said} Take no other task. Your last message is this line, and nothing more:\n\n{line}")
                 }))
@@ -291,18 +301,22 @@ impl Tools {
     }
 }
 
-/// The answer of `take` when it has no task for this model. That another model can do more is not the same as an empty queue.
-pub fn no_task(kind: Option<Kind>, model: &str, Left { need, line }: &Left) -> String {
-    let other = match kind {
-        None | Some(Kind::Suspect) if *need > 0 => format!(
-            " {model} has no more checks to look at, but {need} checks still need a look of another model."
-        ),
-        _ => String::new(),
+/// The answer of `take` when it has no task for this model. That this model can do no more is not the same as an empty queue.
+pub fn no_task(kinds: &[Kind], model: &str, Left { wait, line }: &Left) -> String {
+    let why = if *wait > 0 && kinds.contains(&Kind::Suspect) {
+        // Each check that waits is for this model, except those that it failed too often.
+        format!("{model} failed the {wait} checks that wait, so another model must do them.")
+    } else if *wait > 0 && kinds.contains(&Kind::Hint) {
+        format!(
+            "{model} has no more hints to give, but this is not the end of the work: {wait} checks wait for a suspect task."
+        )
+    } else {
+        format!("There is no work for {model} now.")
     };
-    let kind = kind.map_or("open", Kind::name);
+    let kind = if let [kind] = kinds { kind.name() } else { "open" };
     format!(
         "No {kind} task is there for you. You did no task. Your last message is this line, and nothing more:\n\n\
-         NO {kind} TASK.{other} Queue: {line}."
+         NO {kind} TASK. {why} Queue: {line}."
     )
 }
 
@@ -314,7 +328,7 @@ pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
          Rule: repolice/rules/{rule}.md\nPackage: {package}\n"
     );
-    if *kind == Kind::Suspect {
+    if kind.is_look() {
         if let Some(base) = base {
             let place = |report: &Report| json!({ "file": report.file, "code": report.code, "rule": report.sentence });
             let known =

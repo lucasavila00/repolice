@@ -1,17 +1,30 @@
 // The prompts for an AI that uses repolice. They say what an AI does not do by itself: one new subagent for each task, and
 // when to stop (`AGENTS.md`, "How to prompt another AI").
 
-export type Work = "push" | "suspect" | "review" | "decide" | "reports";
+export type Work = "push" | "suspect" | "hint" | "review" | "decide" | "reports";
 
 export const WORKS: readonly { readonly work: Work; readonly name: string; readonly about: string }[] = [
   { work: "push", name: "1. Add the checks", about: "Sends each rule and package. Those that changed need a look." },
   {
     work: "suspect",
     name: "2. Find",
-    about: "Finds the places that can break a rule. Each check needs two different models. Cheap ones are enough.",
+    about: "Finds the places that can break a rule. The model must be in the list of the server.",
   },
-  { work: "review", name: "3. Review", about: "Says which reports are right, two times. A cheap model is enough." },
-  { work: "decide", name: "4. Decide", about: "Ends what the two reviews do not agree on. Use a strong model." },
+  {
+    work: "hint",
+    name: "Give hints",
+    about: "Finds more places, with the models that the server has for hints. The reviews check them.",
+  },
+  {
+    work: "review",
+    name: "3. Review",
+    about: "Says which reports are right, two times. The model must be in the list of the server.",
+  },
+  {
+    work: "decide",
+    name: "4. Decide",
+    about: "Ends what the two reviews do not agree on. The model must be in the list of the server.",
+  },
   { work: "reports", name: "5. Read the result", about: "Shows you the checked reports." },
 ];
 
@@ -30,20 +43,20 @@ export type Part = string | { readonly field: Field };
 
 const at = (field: Field): Part => ({ field });
 
-function tasks(kind: "suspect" | "review" | "decide"): readonly Part[] {
+function tasks(kind: "suspect" | "hint" | "review" | "decide"): readonly Part[] {
   return [
     "First bring ",
     at("folder"),
     " to the newest commit of the main branch. If it has changes with no commit, stop and tell me.\n\n",
     `Then do the ${kind} tasks of repolice for `,
     at("repository"),
-    " until the queue is empty. ",
+    ` until a subagent answers NO ${kind} TASK. `,
     "Do each task in its own new subagent, at most ",
     at("most"),
     " at the same time.\n\n",
     `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}, and as model the exact name of the model that the subagent runs on, with its version, and not yours), reads the code in `,
     at("folder"),
-    ", changes no file, calls done, and answers you with the line that done or take gives for it. That line says what is left: only this tells you that the queue is empty. When it says that the rest needs another model, stop and tell me.\n\n",
+    ", changes no file, calls done, and answers you with the line that done or take gives for it. Only that line says what is left: show me the last one at the end. When take refuses, try no other model name: stop, and tell me what it says.\n\n",
     `You take no task and read no code. Do no tasks of another kind. Commit nothing and open no pull request: the result is in the queue.`,
   ];
 }
@@ -58,6 +71,7 @@ export const PROMPTS: Readonly<Record<Work, readonly Part[]>> = {
     "Then call push of the MCP server repolice, run the command that it gives, and tell me what it says. Do no task.",
   ],
   suspect: tasks("suspect"),
+  hint: tasks("hint"),
   review: tasks("review"),
   decide: tasks("decide"),
   reports: [

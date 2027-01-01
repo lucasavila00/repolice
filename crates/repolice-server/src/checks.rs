@@ -1,15 +1,19 @@
 //! The checks and the tasks of repolice.
 //!
 //! **A check** is a row of the table `checks`: a rule and a package, as the last `push` saw them. It is not a task that waits. It is
-//! a thing that we want to be true: `LOOKS` different models looked at this code. A change of the code makes it false again.
+//! a thing that we want to be true: a model that is good at it did a `suspect` look at this code. A change of the code makes it
+//! false again.
 //!
 //! **A task** is a job of `job-queue`. A repository is a queue.
 //!
 //! | Job | What makes it | What its end does |
 //! | --- | --- | --- |
-//! | `suspect`: one look at a check | `take`, for the model that asks | Its places become initial reports. After the look of the last model that we need, the open reports become a `review` job. A later look adds one only for its new places |
-//! | `review`, for a cheap model | The end of a look | The first one adds a second one, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
-//! | `decide`, for a strong model | The end of a second review | Each report is right, wrong or closed |
+//! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports, and the open reports become a `review` job |
+//! | `hint`: one more look | `take`, for each model that asks and did not look | Its places become initial reports, which wait for the review after the `suspect` look. After that look, the new places have a review of their own |
+//! | `review` | The end of a look | The first one adds a second one, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
+//! | `decide` | The end of a second review | Each report is right, wrong or closed |
+//!
+//! `models.rs` says which model can do which one.
 //!
 //! A look is about what changed in the package after the last look of the same model with the same text of the rule. With no such
 //! look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
@@ -30,31 +34,33 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::answer::Failure;
+use crate::models::Models;
 
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
-/// This number of different models looks at each check before its reports have a review. Nobody checks the answer "no places", and a
-/// model makes the same mistake again. Another model often does not.
-const LOOKS: usize = 2;
 /// A model that failed a check this number of times does not get it again before its code changes. If not, one check that it cannot
 /// do holds it forever.
 const MOST_FAILURES: usize = 3;
 /// A package is quiet when it did not change for this time.
 const QUIET_HOURS: i32 = 3;
 const SAVED: &str = "Saved.";
-const OLD_LOOK: &str = "Saved. But the rule or the package changed while you did the task, or its full check is due now. So your places are saved, and your look does not count: the check still needs one.";
+const OLD_LOOK: &str = "Saved. But the rule or the package changed while you did the task, or its full check is due now. So your places are saved, and the new code still needs a look.";
 const OLD_REVIEW: &str = "Saved. But a newer review has the same reports and reads newer code, so only its verdicts count.";
 const NO_TICKET: &str = "No open task has this ticket: it has an end, or you gave it back, or its two hours ended. Call take for the next one.";
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    Hint,
     Suspect,
     Review,
     Decide,
 }
 
-const KINDS: [Kind; 3] = [Kind::Suspect, Kind::Review, Kind::Decide];
+pub const KINDS: [Kind; 4] = [Kind::Hint, Kind::Suspect, Kind::Review, Kind::Decide];
+
+/// The jobs that are a look at a check.
+const LOOKS: [&str; 2] = [Kind::Hint.name(), Kind::Suspect.name()];
 
 impl Kind {
     fn of(name: &str) -> Result<Self, Failure> {
@@ -64,10 +70,16 @@ impl Kind {
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Hint => "hint",
             Self::Suspect => "suspect",
             Self::Review => "review",
             Self::Decide => "decide",
         }
+    }
+
+    /// If it is a look at a check, and not at reports.
+    pub const fn is_look(self) -> bool {
+        matches!(self, Self::Hint | Self::Suspect)
     }
 }
 
@@ -85,7 +97,7 @@ pub struct Place {
     pub fact: String,
 }
 
-/// The answer of a suspect task.
+/// The answer of a suspect or a hint task.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Found {
@@ -129,7 +141,7 @@ pub struct Report {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// Of a suspect task.
+    /// Of a suspect or a hint task.
     Found(Found),
     /// Of a review or a decide task: one for each report, in the order of the reports of the task.
     Outcomes(Vec<Outcome>),
@@ -151,7 +163,7 @@ pub struct Task {
     /// The model that does the task, as `model_name` writes it. `take` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Of a suspect task: the commit of the last look of this model, when this one is only about what changed after it.
+    /// Of a look: the commit of the last look of this model, when this one is only about what changed after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
 }
@@ -173,7 +185,7 @@ impl Task {
             group: format!("{rule} {rule_hash}"),
             priority: 0,
             // A look that fails is not tried again: its check still needs one, and the next model that asks gets it.
-            most_attempts: if kind == Kind::Suspect { 1 } else { 3 },
+            most_attempts: if kind.is_look() { 1 } else { 3 },
             data: serde_json::to_value(self)?,
         })
     }
@@ -184,19 +196,26 @@ struct Row {
     commit: String,
     check: Check,
     changed_at: DateTime<Utc>,
-    looked_by: Vec<String>,
+    suspected_by: Option<String>,
+    hinted_by: Vec<String>,
     is_full: bool,
 }
 
 impl Row {
-    /// If this model can look at it: it did not finish a look at these hashes, has none that runs, and did not fail too often.
-    fn is_for(&self, model: &str, running: &[(i64, Task)], failed: &[Task]) -> bool {
-        let has = |(_, task): &(i64, Task)| {
-            task.model.as_deref() == Some(model) && task.check == self.check
-        };
-        !self.looked_by.iter().any(|one| one == model)
+    /// If it waits for a `suspect` look: no model finished one at these hashes, and none does one now.
+    fn waits(&self, running: &[Open]) -> bool {
+        let has = |open: &Open| open.kind == Kind::Suspect && open.task.check == self.check;
+        self.suspected_by.is_none() && !running.iter().any(has)
+    }
+
+    /// If this model can give a hint: it did not look at these hashes in any way, and does not do it now.
+    fn can_hint(&self, model: &str, running: &[Open]) -> bool {
+        let model = Some(model);
+        let has =
+            |open: &Open| open.task.model.as_deref() == model && open.task.check == self.check;
+        self.suspected_by.as_deref() != model
+            && !self.hinted_by.iter().any(|one| Some(&**one) == model)
             && !running.iter().any(has)
-            && self.failures(failed) < MOST_FAILURES
     }
 
     /// How many of these tasks are about it, at these hashes.
@@ -220,7 +239,7 @@ async fn hold(db: &mut PgConnection, repository: &str) -> Result<(), Failure> {
 /// The checks of a repository.
 async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failure> {
     let rows = sqlx::query!(
-        "SELECT commit, rule, package, rule_hash, package_hash, changed_at, looked_by, is_full
+        "SELECT commit, rule, package, rule_hash, package_hash, changed_at, suspected_by, hinted_by, is_full
            FROM checks WHERE repository = $1 ORDER BY rule, package",
         repository,
     )
@@ -235,29 +254,22 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
             package_hash: row.package_hash,
         },
         changed_at: row.changed_at,
-        looked_by: row.looked_by,
+        suspected_by: row.suspected_by,
+        hinted_by: row.hinted_by,
         is_full: row.is_full,
     });
     Ok(rows.collect())
 }
 
-/// Each repository that has checks, and how many of its checks still need a look.
+/// Each repository that has checks, and how many of its checks still need a `suspect` look.
 pub async fn repositories(database: &PgPool) -> Result<Vec<(String, i64)>, Failure> {
     let rows = sqlx::query!(
-        r#"SELECT repository, count(*) FILTER (WHERE cardinality(looked_by) < $1) AS "need!"
-             FROM checks GROUP BY repository ORDER BY repository"#,
-        i32::try_from(LOOKS)?,
+        r#"SELECT repository, count(*) FILTER (WHERE suspected_by IS NULL) AS "need!"
+             FROM checks GROUP BY repository ORDER BY repository"#
     )
     .fetch_all(database)
     .await?;
     Ok(rows.into_iter().map(|row| (row.repository, row.need)).collect())
-}
-
-/// One form for the name of a model. The same model at two providers, or with another price, is one model: so the part before the
-/// last `/` and the part after `:` go away.
-pub fn model_name(written: &str) -> String {
-    let name = written.rsplit('/').next().unwrap_or_default();
-    name.split(':').next().unwrap_or_default().trim().to_lowercase()
 }
 
 /// A task that an AI has now.
@@ -291,7 +303,7 @@ pub async fn push(
         "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash)
            SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[])
            ON CONFLICT (repository, rule, package) DO UPDATE SET rule_hash = excluded.rule_hash, package_hash = excluded.package_hash,
-               changed_at = now(), looked_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT
+               changed_at = now(), suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT
              WHERE (old.rule_hash, old.package_hash) <> (excluded.rule_hash, excluded.package_hash)",
         repository,
         commit,
@@ -315,11 +327,9 @@ pub async fn push(
         .execute(&mut *change)
         .await?;
     let quiet = sqlx::query!(
-        "UPDATE checks SET looked_by = DEFAULT, had_difference = DEFAULT, is_full = true
-           WHERE repository = $1 AND had_difference AND cardinality(looked_by) >= $2
-             AND changed_at <= now() - make_interval(hours => $3)",
+        "UPDATE checks SET suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = true
+           WHERE repository = $1 AND had_difference AND changed_at <= now() - make_interval(hours => $2)",
         repository,
-        i32::try_from(LOOKS)?,
         QUIET_HOURS,
     )
     .execute(&mut *change)
@@ -357,14 +367,23 @@ fn is_same_pair(a: &Check, b: &Check) -> bool {
     a.rule == b.rule && a.package == b.package
 }
 
-/// The number and the data of each task that has no end.
+/// A task that has no end.
+struct Open {
+    id: i64,
+    kind: Kind,
+    task: Task,
+}
+
+/// The tasks with these names that have no end.
 async fn open(
     db: &mut PgConnection,
     repository: &str,
-    kind: Kind,
-) -> Result<Vec<(i64, Task)>, Failure> {
-    let jobs = job_queue::open(db, repository, kind.name()).await?;
-    jobs.iter().map(|job| Ok((job.id, Task::of(job)?))).collect()
+    names: &[&str],
+) -> Result<Vec<Open>, Failure> {
+    let jobs = job_queue::open(db, repository, names).await?;
+    let open =
+        |job: &Job| Ok(Open { id: job.id, kind: Kind::of(&job.name)?, task: Task::of(job)? });
+    jobs.iter().map(open).collect()
 }
 
 /// The looks of this model that ended with no answer. A look of a cancelled agent is none of them: `release` deletes it.
@@ -374,7 +393,7 @@ async fn failed(
     model: &str,
 ) -> Result<Vec<Task>, Failure> {
     let of_model = json!({ "model": model });
-    let jobs = job_queue::failed(db, repository, Kind::Suspect.name(), &of_model).await?;
+    let jobs = job_queue::failed(db, repository, &LOOKS, &of_model).await?;
     jobs.iter().map(Task::of).collect()
 }
 
@@ -384,29 +403,36 @@ async fn remove_reviews(
     repository: &str,
     is_old: impl Fn(&Check) -> bool,
 ) -> Result<(), Failure> {
-    let mut tasks = open(db, repository, Kind::Review).await?;
-    tasks.extend(open(db, repository, Kind::Decide).await?);
-    tasks.retain(|(_, task)| is_old(&task.check));
-    job_queue::remove(db, &tasks.iter().map(|(id, _)| *id).collect::<Vec<_>>()).await?;
+    let mut tasks = open(db, repository, &[Kind::Review.name(), Kind::Decide.name()]).await?;
+    tasks.retain(|open| is_old(&open.task.check));
+    job_queue::remove(db, &tasks.iter().map(|open| open.id).collect::<Vec<_>>()).await?;
     Ok(())
 }
 
-/// The suspect job for this model: of the checks that it can look at, the one with the fewest looks. Those that it failed come last.
+/// The next look of this model: a check that waits for its `suspect` look, or for a hint the check with the fewest looks. The checks
+/// that this model failed come last.
 async fn look(
     db: &mut PgConnection,
     repository: &str,
+    kind: Kind,
     model: &str,
 ) -> Result<Option<NewJob>, Failure> {
     hold(db, repository).await?;
-    let running = open(db, repository, Kind::Suspect).await?;
+    let running = open(db, repository, &LOOKS).await?;
     let failed = failed(db, repository, model).await?;
+    let is_hint = kind == Kind::Hint;
     let mut rows = rows(db, repository).await?;
-    rows.retain(|row| row.is_for(model, &running, &failed));
+    rows.retain(|row| {
+        let is_for = if is_hint { row.can_hint(model, &running) } else { row.waits(&running) };
+        is_for && row.failures(&failed) < MOST_FAILURES
+    });
     let next = rows.into_iter().min_by_key(|row| {
         // A look that runs counts too. If not, all the agents that ask at the same time look at one check.
-        let runs = running.iter().filter(|(_, task)| task.check == row.check).count();
+        let runs = running.iter().filter(|open| open.task.check == row.check).count();
+        let looks = row.hinted_by.len() + usize::from(row.suspected_by.is_some()) + runs;
         // A change comes before a package that is quiet, and then the one that waits for the longest time.
-        (row.failures(&failed) > 0, row.looked_by.len() + runs, row.is_full, row.changed_at)
+        let fewest = if is_hint { looks } else { 0 };
+        (row.failures(&failed) > 0, fewest, row.is_full, row.changed_at)
     });
     let Some(Row { commit, check, is_full, .. }) = next else { return Ok(None) };
     let base = if is_full {
@@ -415,28 +441,28 @@ async fn look(
         let Check { rule, package, rule_hash, .. } = &check;
         let same =
             json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
-        let before = job_queue::completed(db, repository, Kind::Suspect.name(), &same).await?;
+        let before = job_queue::completed(db, repository, &LOOKS, &same).await?;
         before.last().map(Task::of).transpose()?.map(|last| last.commit)
     };
     let model = Some(model.to_owned());
     let task = Task { commit, check, reports: vec![], before: vec![], model, base };
     // The same model can look again at the same hashes, for example after it stopped. So the key has the time.
-    Ok(Some(task.job(Kind::Suspect, Utc::now().timestamp_micros())?))
+    Ok(Some(task.job(kind, Utc::now().timestamp_micros())?))
 }
 
-/// Gives the next task to `person`, whose AI is `model`: a name from `model_name`.
+/// Gives the next task of one of `kinds` to `person`, whose AI is `model`: the two come from `models.rs`.
 pub async fn take(
     database: &PgPool,
     repository: &str,
-    kind: Option<Kind>,
+    kinds: &[Kind],
     model: &str,
     person: &str,
 ) -> Result<Option<Taken>, Failure> {
     let mut change = database.begin().await?;
-    let kinds = kind.map_or(KINDS.to_vec(), |kind| vec![kind]);
     let names: Vec<_> = kinds.iter().map(|kind| kind.name()).collect();
-    let source = async |db: &mut PgConnection| {
-        if kinds.contains(&Kind::Suspect) { look(db, repository, model).await } else { Ok(None) }
+    let source = async |db: &mut PgConnection| match kinds.iter().find(|kind| kind.is_look()) {
+        Some(kind) => look(db, repository, *kind, model).await,
+        None => Ok(None),
     };
     let job = job_queue::take(&mut change, repository, &names, person, LOCK, source).await?;
     let Some(job) = job else {
@@ -490,23 +516,28 @@ pub struct Ended {
 
 /// What is left to do in a queue.
 pub struct Left {
-    /// The checks that still need a look, of any model.
-    pub need: usize,
+    /// The checks that wait for a `suspect` look, which moves them to their reviews.
+    pub wait: usize,
     /// All the numbers, for an AI of one model: the only thing that says if the queue is empty.
     pub line: String,
 }
 
 /// What is left to do, for an AI of the model `model`.
-pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Result<Left, Failure> {
-    let running = open(db, repository, Kind::Suspect).await?;
+pub async fn left(
+    db: &mut PgConnection,
+    models: &Models,
+    repository: &str,
+    model: &str,
+) -> Result<Left, Failure> {
+    let running = open(db, repository, &LOOKS).await?;
     let failed = failed(db, repository, model).await?;
     let rows = rows(db, repository).await?;
-    let need = rows.iter().filter(|row| row.looked_by.len() < LOOKS).count();
-    let can = rows.iter().filter(|row| row.is_for(model, &running, &failed)).count();
-    let runs = running.len();
-    let mut line = format!(
-        "suspect {need} checks need a look, this model can look at {can} checks, {runs} run"
-    );
+    let wait = rows.iter().filter(|row| row.waits(&running)).count();
+    let run = running.iter().filter(|open| open.kind == Kind::Suspect).count();
+    let can_hint =
+        |row: &&Row| row.can_hint(model, &running) && row.failures(&failed) < MOST_FAILURES;
+    let hints = rows.iter().filter(can_hint).count();
+    let mut line = format!("suspect {wait} wait, {run} run");
     for kind in [Kind::Review, Kind::Decide] {
         let name = kind.name();
         let filter =
@@ -515,12 +546,16 @@ pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Resul
         let of = |state| counts.iter().find(|(it, _)| *it == state).map_or(0, |(_, count)| *count);
         line += &format!("; {name} {} wait, {} run", of(State::Waiting), of(State::Active));
     }
-    Ok(Left { need, line })
+    if models.can(Kind::Hint, model) {
+        line += &format!("; this model can give a hint for {hints} checks");
+    }
+    Ok(Left { wait, line })
 }
 
 /// Saves the answer of a task and says so, or says why it is refused.
 pub async fn done(
     database: &PgPool,
+    models: &Models,
     ticket: &str,
     answer: &Answer,
 ) -> Result<Result<Ended, String>, Failure> {
@@ -540,20 +575,22 @@ pub async fn done(
     let this = format!("DONE task {}: {} {rule} {package}{places}.", job.id, job.name);
     let model = task.model.clone().unwrap_or_default();
     hold(&mut change, &job.queue).await?;
-    let said = match answer {
-        Answer::Found(Found { places, .. }) => {
-            if looked(&mut change, &job, &task, &model, places).await? { SAVED } else { OLD_LOOK }
-        }
-        Answer::Outcomes(outcomes) => {
-            if reviewed(&mut change, &job, task, outcomes).await? {
-                SAVED
-            } else {
-                OLD_REVIEW
+    let said =
+        match answer {
+            Answer::Found(Found { places, .. }) => {
+                if looked(&mut change, &job, &task, places).await? { SAVED } else { OLD_LOOK }
             }
-        }
-    };
+            Answer::Outcomes(outcomes) => {
+                if reviewed(&mut change, &job, task, outcomes).await? {
+                    SAVED
+                } else {
+                    OLD_REVIEW
+                }
+            }
+        };
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
-    let line = format!("{this} Queue: {}.", left(&mut change, &job.queue, &model).await?.line);
+    let line =
+        format!("{this} Queue: {}.", left(&mut change, models, &job.queue, &model).await?.line);
     change.commit().await?;
     Ok(Ok(Ended { said, line }))
 }
@@ -561,14 +598,13 @@ pub async fn done(
 /// Saves the places of a look as reports, and adds a review when it is time. `false`: the look does not count, because it is not
 /// about the code that the check has now, or it is about a change and a full look is due.
 ///
-/// The look of the last model that we need adds a review of all the open reports of the rule and the package: this is how a report
-/// closes after a change of the code or a judgement. It takes the place of an older review that waits. After it, only the new places
-/// of a look have a review.
+/// A `suspect` look adds a review of all the open reports of the rule and the package, also those of hints: this is how a report closes
+/// after a change of the code or a judgement. It takes the place of an older review that waits. After it, only the new places of a
+/// look have a review.
 async fn looked(
     db: &mut PgConnection,
     job: &Job,
     task: &Task,
-    model: &str,
     places: &[Place],
 ) -> Result<bool, Failure> {
     let repository = &*job.queue;
@@ -578,18 +614,20 @@ async fn looked(
     let Some(row) = rows.find(|row| is_same_pair(&row.check, &task.check)) else {
         return Ok(false);
     };
-    let counts = row.check == task.check
-        && !(row.is_full && task.base.is_some())
-        && !row.looked_by.iter().any(|one| one == model);
-    let looks = row.looked_by.len() + usize::from(counts);
+    let counts = row.check == task.check && !(row.is_full && task.base.is_some());
+    let moves = counts && Kind::of(&job.name)? == Kind::Suspect && row.suspected_by.is_none();
     if counts {
+        // The model of a hint goes to the list of hints, and that of the `suspect` look to its own column.
         sqlx::query!(
-            "UPDATE checks SET looked_by = array_append(looked_by, $4), had_difference = had_difference OR $5
+            "UPDATE checks SET suspected_by = CASE WHEN $5 THEN $4 ELSE suspected_by END,
+                 hinted_by = CASE WHEN $5 THEN hinted_by ELSE array_append(hinted_by, $4) END,
+                 had_difference = had_difference OR ($5 AND $6)
                WHERE repository = $1 AND rule = $2 AND package = $3",
             repository,
             rule,
             package,
-            model,
+            task.model,
+            moves,
             task.base.is_some(),
         )
         .execute(&mut *db)
@@ -605,7 +643,7 @@ async fn looked(
         .execute(&mut *db)
         .await?;
     }
-    let reports = if counts && looks == LOOKS {
+    let reports = if moves {
         remove_reviews(db, repository, |old| is_same_pair(old, &task.check)).await?;
         sqlx::query_scalar!(
             "SELECT id FROM reports
@@ -617,7 +655,7 @@ async fn looked(
         )
         .fetch_all(&mut *db)
         .await?
-    } else if looks >= LOOKS {
+    } else if row.suspected_by.is_some() {
         new
     } else {
         vec![]
@@ -788,12 +826,12 @@ pub async fn fail(
     Ok(if is_open { Ok(()) } else { Err(NO_TICKET.to_owned()) })
 }
 
-/// Puts the task `number` of a cancelled agent back in the queue. `false`: no AI has it now.
+/// Frees the task `number` of a cancelled agent. `false`: no AI has it now.
 pub async fn release(database: &PgPool, repository: &str, number: i64) -> Result<bool, Failure> {
     let mut change = database.begin().await?;
     let freed = job_queue::release(&mut change, repository, number).await?;
     if let Some(job) = &freed
-        && job.name == Kind::Suspect.name()
+        && LOOKS.contains(&&*job.name)
     {
         // It was for one model. Its check still needs a look, so the next model that asks gets a new job.
         job_queue::remove(&mut change, &[job.id]).await?;
@@ -802,7 +840,7 @@ pub async fn release(database: &PgPool, repository: &str, number: i64) -> Result
     Ok(freed.is_some())
 }
 
-/// Checks the form of an answer. `asked` is the number of reports of a review task, and 0 for a suspect task.
+/// Checks the form of an answer. `asked` is the number of reports of a review task, and 0 for a look.
 fn check(asked: usize, answer: &Answer) -> Result<(), String> {
     let filled = |texts: &[&String]| {
         let empty = texts.iter().any(|text| text.trim().is_empty());
@@ -816,7 +854,7 @@ fn check(asked: usize, answer: &Answer) -> Result<(), String> {
                 .iter()
                 .try_for_each(|place| filled(&[&place.file, &place.code, &place.rule, &place.fact]))
         }
-        (0, Answer::Outcomes(_)) => Err("A suspect task needs `found`.".to_owned()),
+        (0, Answer::Outcomes(_)) => Err("A suspect or a hint task needs `found`.".to_owned()),
         (asked, Answer::Outcomes(outcomes)) => {
             if asked != outcomes.len() {
                 let sent = outcomes.len();

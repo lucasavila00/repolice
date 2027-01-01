@@ -46,7 +46,7 @@ export function Home({
               <Table.Head className="text-right">Checked</Table.Head>
               <Table.Head className="text-right">Not reviewed</Table.Head>
               <Table.Head className="text-right">Were right</Table.Head>
-              <Table.Head className="text-right">Checks to look at</Table.Head>
+              <Table.Head className="text-right">Need a suspect look</Table.Head>
               <Table.Head className="text-right">Open tasks</Table.Head>
             </Table.Row>
           </Table.Header>

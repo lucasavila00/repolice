@@ -10,11 +10,12 @@ use sqlx::PgPool;
 use tower::ServiceExt as _;
 
 use crate::checks::{
-    self, Answer, Found, Kind, Outcome, Place, Taken, checked, done, fail, left, model_name,
-    release, repositories, take,
+    self, Answer, Found, Kind, Left, Outcome, Place, Taken, checked, done, fail, left, release,
+    repositories, take,
 };
 use crate::config::{Config, Origin};
 use crate::mcp::{no_task, told};
+use crate::models::{Models, list, model_name};
 use crate::push::{self, Key};
 use crate::reports::{self, Find, Verdict};
 use crate::sealed::{Use, seal_value};
@@ -23,7 +24,8 @@ use crate::web_app::WebApp;
 
 const SHOP: &str = "acme/shop";
 const ANA: &str = "ana@example.com";
-/// Three models. The first one did all the looks before the table `checks`.
+/// Three models. The first one did all the looks before the table `checks`. The lists permit the second one only to decide, and the
+/// third one only to give hints.
 const ONE: &str = "deepseek-v4.1-flash-1214";
 const TWO: &str = "kimi-k3";
 const THREE: &str = "glm-5";
@@ -78,6 +80,16 @@ async fn push(
     checks::push(database, repository, &checks).await
 }
 
+fn models() -> Models {
+    let list = |models: &[&str]| list("X_MODELS", &models.join(", ")).unwrap();
+    Models {
+        hint: list(&[THREE]),
+        suspect: list(&[ONE]),
+        review: list(&[ONE]),
+        decide: list(&[TWO]),
+    }
+}
+
 fn config() -> Config {
     Config {
         web_app: "unused".into(),
@@ -86,6 +98,7 @@ fn config() -> Config {
         oidc_client_id: "repolice".to_owned(),
         client_secret: "secret".to_owned(),
         token_signing_secret: "a secret of 32 characters or more".to_owned(),
+        models: models(),
     }
 }
 
@@ -97,29 +110,33 @@ fn web_app() -> WebApp {
 }
 
 async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
-    take(database, SHOP, kind, ONE, ANA).await.unwrap()
+    let kinds = kind.map_or(vec![Kind::Suspect, Kind::Review, Kind::Decide], |kind| vec![kind]);
+    take(database, SHOP, &kinds, ONE, ANA).await.unwrap()
 }
 
-/// The next look of a model.
+/// The next suspect task of a model.
 async fn look(database: &PgPool, model: &str) -> Option<Taken> {
-    take(database, SHOP, Some(Kind::Suspect), model, ANA).await.unwrap()
+    take(database, SHOP, &[Kind::Suspect], model, ANA).await.unwrap()
 }
 
-/// The two looks that a check needs: each model finds these places.
-async fn looks(database: &PgPool, places: Vec<Place>) {
-    for model in [ONE, TWO] {
-        let task = look(database, model).await.unwrap();
-        assert_eq!(answer(database, &task, found(places.clone())).await.unwrap(), "Saved.");
-    }
+/// The next hint task of a model.
+async fn hint(database: &PgPool, model: &str) -> Option<Taken> {
+    take(database, SHOP, &[Kind::Hint], model, ANA).await.unwrap()
 }
 
-/// The checks that need a look.
+/// The look that a check needs: it finds these places.
+async fn looked(database: &PgPool, places: Vec<Place>) {
+    let task = look(database, ONE).await.unwrap();
+    assert_eq!(answer(database, &task, found(places)).await.unwrap(), "Saved.");
+}
+
+/// The number of checks that need a suspect look.
 async fn need(database: &PgPool) -> i64 {
     repositories(database).await.unwrap().iter().map(|(_, need)| need).sum()
 }
 
 async fn answer(database: &PgPool, task: &Taken, answer: Answer) -> Result<&'static str, String> {
-    done(database, &task.ticket, &answer).await.unwrap().map(|ended| ended.said)
+    done(database, &models(), &task.ticket, &answer).await.unwrap().map(|ended| ended.said)
 }
 
 #[sqlx::test]
@@ -128,11 +145,11 @@ async fn the_end_of_a_task_says_what_is_left(database: PgPool) {
     let checks = [check("no-panic", "crates/list", "1"), check("no-panic", "crates/map", "1")];
     push(&database, SHOP, "c1", &checks).await.unwrap();
     let first = next(&database, Some(Kind::Suspect)).await.unwrap();
-    let ended = done(&database, &first.ticket, &found(vec![])).await.unwrap().unwrap();
+    let ended = done(&database, &models(), &first.ticket, &found(vec![])).await.unwrap().unwrap();
     assert!(ended.line.starts_with("DONE task "), "{}", ended.line);
     assert!(
         ended.line.ends_with(
-            ": suspect no-panic crates/list, 0 places. Queue: suspect 2 checks need a look, this model can look at 1 checks, 0 run; review 0 wait, 0 run; decide 0 wait, 0 run."
+            ": suspect no-panic crates/list, 0 places. Queue: suspect 1 wait, 0 run; review 0 wait, 0 run; decide 0 wait, 0 run."
         ),
         "{}",
         ended.line
@@ -146,7 +163,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     assert_eq!(push(&database, SHOP, "c1", &checks).await.unwrap(), 2);
     // The same checks at another commit need no new look.
     assert_eq!(push(&database, SHOP, "c2", &checks).await.unwrap(), 0);
-    assert!(take(&database, "acme/other", None, ONE, ANA).await.unwrap().is_none());
+    assert!(take(&database, "acme/other", &[Kind::Suspect], ONE, ANA).await.unwrap().is_none());
 
     let (list, text) = (next(&database, None).await.unwrap(), next(&database, None).await.unwrap());
     assert_eq!(
@@ -157,7 +174,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
 
     // A wrong form saves nothing.
     let wrong_kind = answer(&database, &list, Answer::Outcomes(vec![])).await;
-    assert_eq!(wrong_kind.unwrap_err(), "A suspect task needs `found`.");
+    assert_eq!(wrong_kind.unwrap_err(), "A suspect or a hint task needs `found`.");
     let empty = found(vec![Place { fact: " ".to_owned(), ..place("a.rs") }]);
     assert_eq!(
         answer(&database, &list, empty).await.unwrap_err(),
@@ -174,12 +191,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     let again = answer(&database, &list, found(vec![])).await.unwrap_err();
     assert!(again.starts_with("No open task has this ticket"), "{again}");
 
-    // One model is not enough, and it has no more to do.
-    assert!(next(&database, None).await.is_none());
-    for places in [vec![place("a.rs")], vec![]] {
-        let task = look(&database, TWO).await.unwrap();
-        answer(&database, &task, found(places)).await.unwrap();
-    }
+    assert!(next(&database, Some(Kind::Suspect)).await.is_none());
     let review = next(&database, None).await.unwrap();
     assert_eq!((review.kind, &*review.task.check.package), (Kind::Review, "crates/list"));
     assert_eq!(files(&review), ["a.rs", "b.rs"]);
@@ -227,7 +239,7 @@ async fn agree(database: &PgPool, first: &Taken, outcomes: Vec<Outcome>) {
 async fn a_strong_model_decides_only_what_two_reviews_do_not_agree_on(database: PgPool) {
     tables(&database).await;
     push(&database, SHOP, "c", &[check("no-panic", "crates/list", "1")]).await.unwrap();
-    looks(&database, vec![place("a.rs"), place("b.rs"), place("c.rs")]).await;
+    looked(&database, vec![place("a.rs"), place("b.rs"), place("c.rs")]).await;
 
     let first = next(&database, None).await.unwrap();
     let outcomes = Answer::Outcomes(vec![right(), right(), wrong()]);
@@ -265,7 +277,7 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
         // White space does not count.
         let code = format!("list{}[0]", " ".repeat(files.len()));
         let place = |file: &&str| Place { code: code.clone(), ..place(file) };
-        looks(&database, files.iter().map(place).collect()).await;
+        looked(&database, files.iter().map(place).collect()).await;
         next(&database, None).await
     };
     let open = async || {
@@ -297,16 +309,13 @@ async fn a_new_review_takes_the_place_of_one_that_waits(database: PgPool) {
     tables(&database).await;
     let list = |hash| [check("no-panic", "crates/list", hash)];
     push(&database, SHOP, "c1", &list("1")).await.unwrap();
-    looks(&database, vec![place("a.rs")]).await;
-    // The review waits, and the package changes. Nobody knows when two models look at the new code, so the review stays.
+    looked(&database, vec![place("a.rs")]).await;
+    // The review waits, and the package changes. Nobody knows when a model looks at the new code, so the review stays.
     push(&database, SHOP, "c2", &list("2")).await.unwrap();
-    let task = look(&database, ONE).await.unwrap();
-    answer(&database, &task, found(vec![place("b.rs")])).await.unwrap();
     let states = || sqlx::query_scalar("SELECT data->>'commit' FROM jobs WHERE name = 'review'");
     let waiting: Vec<String> = states().fetch_all(&database).await.unwrap();
     assert_eq!(waiting, ["c1"]);
-    let task = look(&database, TWO).await.unwrap();
-    answer(&database, &task, found(vec![])).await.unwrap();
+    looked(&database, vec![place("b.rs")]).await;
     let review = next(&database, None).await.unwrap();
     assert_eq!((&*review.task.commit, files(&review)), ("c2", vec!["a.rs", "b.rs"]));
     assert!(next(&database, None).await.is_none());
@@ -324,60 +333,145 @@ async fn a_look_does_not_count_when_a_commit_comes_in_the_middle(database: PgPoo
     let new = Check { package_hash: "p2".to_owned(), ..check("no-panic", "crates/list", "1") };
     assert_eq!(push(&database, SHOP, "c2", &[new]).await.unwrap(), 1);
     let said = answer(&database, &old, found(vec![place("b.rs")])).await.unwrap();
-    assert!(said.contains("your look does not count"), "{said}");
+    assert!(said.contains("the new code still needs a look"), "{said}");
     assert_eq!(need(&database).await, 1);
 
     // The same model looks again, at what changed after the commit that it read.
     let again = look(&database, ONE).await.unwrap();
     assert_eq!((&*again.task.commit, again.task.base.as_deref()), ("c2", Some("c1")));
     answer(&database, &again, found(vec![place("a.rs")])).await.unwrap();
-    assert!(next(&database, None).await.is_none());
-    let other = look(&database, TWO).await.unwrap();
-    answer(&database, &other, found(vec![])).await.unwrap();
     // The review has the report of the old look too.
     let review = next(&database, None).await.unwrap();
     assert_eq!((&*review.task.commit, files(&review)), ("c2", vec!["b.rs", "a.rs"]));
 }
 
 #[sqlx::test]
-async fn two_different_models_finish_a_check(database: PgPool) {
+async fn a_hint_never_moves_a_check(database: PgPool) {
     tables(&database).await;
     push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
-    let first = look(&database, ONE).await.unwrap();
-    // The same model does not get it two times, and another one does.
-    assert!(next(&database, None).await.is_none());
+    let first = hint(&database, THREE).await.unwrap();
+    assert_eq!(first.kind, Kind::Hint);
+    assert!(hint(&database, THREE).await.is_none());
+    // It reads the same text as a suspect task.
+    let text = told(SHOP, &first).unwrap();
+    assert!(text.contains(include_str!("../prompts/suspect.md")) && !text.contains("hint"));
     answer(&database, &first, found(vec![place("a.rs")])).await.unwrap();
-    assert!(next(&database, None).await.is_none());
+    assert!(hint(&database, THREE).await.is_none());
+    assert!(next(&database, Some(Kind::Review)).await.is_none());
     assert_eq!(need(&database).await, 1);
     let db = &mut *database.acquire().await.unwrap();
-    let of_one = no_task(Some(Kind::Suspect), ONE, &left(db, SHOP, ONE).await.unwrap());
+    let text = no_task(&[Kind::Hint], THREE, &left(db, &models(), SHOP, THREE).await.unwrap());
     assert!(
-        of_one.ends_with(
-            "NO suspect TASK. deepseek-v4.1-flash-1214 has no more checks to look at, but 1 checks still need a look of another \
-             model. Queue: suspect 1 checks need a look, this model can look at 0 checks, 0 run; review 0 wait, 0 run; decide 0 \
-             wait, 0 run."
+        text.ends_with(
+            "NO hint TASK. glm-5 has no more hints to give, but this is not the end of the work: 1 checks wait for a \
+             suspect task. Queue: suspect 1 wait, 0 run; review 0 wait, 0 run; decide 0 wait, 0 run; this model can give a hint for 0 checks."
         ),
-        "{of_one}"
+        "{text}"
     );
 
-    let second = look(&database, TWO).await.unwrap();
-    answer(&database, &second, found(vec![place("b.rs")])).await.unwrap();
+    // A model that gave a hint can do the suspect task too. A full check shows it no places of other models.
+    let own = hint(&database, TWO).await.unwrap();
+    assert!(own.reports.is_empty() && !told(SHOP, &own).unwrap().contains("a.rs"));
+    answer(&database, &own, found(vec![])).await.unwrap();
+    let late = hint(&database, "four").await.unwrap();
+    let suspect = look(&database, TWO).await.unwrap();
+    assert!(suspect.reports.is_empty());
+    // One model does it, and no other one.
+    assert!(look(&database, ONE).await.is_none());
+    answer(&database, &suspect, found(vec![place("b.rs")])).await.unwrap();
+    assert!(look(&database, ONE).await.is_none());
     assert_eq!(need(&database).await, 0);
-    let of_two = no_task(Some(Kind::Suspect), TWO, &left(db, SHOP, TWO).await.unwrap());
-    assert!(of_two.contains("NO suspect TASK. Queue: suspect 0 checks need a look"), "{of_two}");
+    let text = no_task(&[Kind::Suspect], ONE, &left(db, &models(), SHOP, ONE).await.unwrap());
+    assert!(text.contains("NO suspect TASK. There is no work for deepseek-v4.1-flash-1214 now. Queue: suspect 0 wait, 0 run; review 1 wait"), "{text}");
     let review = next(&database, None).await.unwrap();
     assert_eq!((review.kind, files(&review)), (Kind::Review, vec!["a.rs", "b.rs"]));
     assert_eq!(review.task.model.as_deref(), Some(ONE));
 
-    // A model that comes late: only its new places have a review, and the other review stays.
-    let late = look(&database, THREE).await.unwrap();
+    // A hint that comes after it: only its new places have a review, and the other review stays.
     answer(&database, &late, found(vec![place("a.rs"), place("c.rs")])).await.unwrap();
     let of_late = next(&database, None).await.unwrap();
     assert_eq!((of_late.kind, files(&of_late)), (Kind::Review, vec!["c.rs"]));
     agree(&database, &review, vec![right(), right()]).await;
     agree(&database, &of_late, vec![right()]).await;
     assert_eq!(checked(&database, SHOP, None).await.unwrap().0.len(), 3);
-    assert!(look(&database, THREE).await.is_none());
+    // The model of the suspect look gives no hint for it, and another one can.
+    assert!(hint(&database, TWO).await.is_none());
+    assert!(hint(&database, ONE).await.is_some());
+}
+
+#[test]
+fn a_model_gets_only_the_kinds_of_its_lists() {
+    let models = models();
+    assert_eq!(models.kinds(None, ONE).unwrap(), [Kind::Suspect, Kind::Review]);
+    assert_eq!(models.kinds(None, TWO).unwrap(), [Kind::Decide]);
+    assert_eq!(models.kinds(None, THREE).unwrap(), [Kind::Hint]);
+    let written = model_name("openrouter/deepseek/DeepSeek-v4.1-flash-1214:floor");
+    assert_eq!(models.kinds(Some(Kind::Review), &written).unwrap(), [Kind::Review]);
+    for (asked, model, says) in [
+        (
+            Kind::Review,
+            THREE,
+            "glm-5 cannot do review tasks on this server, and can do only these kinds: hint.",
+        ),
+        (
+            Kind::Review,
+            TWO,
+            "kimi-k3 cannot do review tasks on this server, and can do only these kinds: decide.",
+        ),
+        (
+            Kind::Hint,
+            ONE,
+            "cannot do hint tasks on this server, and can do only these kinds: suspect, review.",
+        ),
+    ] {
+        let refused = models.kinds(Some(asked), model).unwrap_err();
+        assert!(refused.contains(says), "{refused}");
+    }
+    // A model of a step that is in the list for hints too gets a hint only when it asks.
+    let both = Models { hint: vec![ONE.to_owned()], ..models };
+    assert_eq!(both.kinds(None, ONE).unwrap(), [Kind::Suspect, Kind::Review]);
+    assert_eq!(both.kinds(Some(Kind::Hint), ONE).unwrap(), [Kind::Hint]);
+
+    // With no work, a model of a step reads nothing about hints.
+    let left = Left { wait: 3, line: String::new() };
+    let text = no_task(&[Kind::Decide], TWO, &left);
+    assert!(
+        text.contains("NO decide TASK. There is no work for kimi-k3 now.")
+            && !text.contains("hint"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_model_that_is_not_registered_gets_no_task() {
+    let models = models();
+    let kinds = [Kind::Hint, Kind::Suspect, Kind::Review, Kind::Decide];
+    for asked in kinds.map(Some).into_iter().chain([None]) {
+        // A name that is near is not the name.
+        for name in ["deepseek-v4.1-flash", "glm-5.4", "opencode"] {
+            let refused = models.kinds(asked, name).unwrap_err();
+            let says = format!("the model {name} is not registered on this server");
+            assert!(
+                refused.contains(&says) && refused.contains("do not try another name"),
+                "{refused}"
+            );
+            assert!(![ONE, TWO].iter().any(|known| refused.contains(known)), "{refused}");
+        }
+    }
+}
+
+#[test]
+fn a_mistake_in_a_list_of_models_is_an_error() {
+    assert_eq!(list("HINT_MODELS", "a,b , c").unwrap(), ["a", "b", "c"]);
+    for (text, says) in [
+        ("a,,b", "HINT_MODELS has an empty name"),
+        (" ", "HINT_MODELS has an empty name"),
+        ("a,", "HINT_MODELS has an empty name"),
+        ("openrouter/A:free", "HINT_MODELS has the model `openrouter/A:free`: write it as `a`"),
+    ] {
+        let error = list("HINT_MODELS", text).unwrap_err().to_string();
+        assert!(error.contains(says), "{error}");
+    }
 }
 
 #[sqlx::test]
@@ -400,7 +494,7 @@ async fn a_model_that_stops_in_the_middle_did_no_look(database: PgPool) {
     assert!(open().fetch_optional(&database).await.unwrap().is_none());
 
     assert_eq!(need(&database).await, 1);
-    looks(&database, vec![]).await;
+    looked(&database, vec![]).await;
     assert_eq!(need(&database).await, 0);
 }
 
@@ -414,11 +508,9 @@ async fn a_check_that_a_model_failed_comes_after_the_others(database: PgPool) {
     assert_eq!(package(&bad), "a");
     fail(&database, &bad.ticket, "no access").await.unwrap().unwrap();
     // Another model gets the failed one as before.
-    let (one, two) = (look(&database, TWO).await.unwrap(), look(&database, TWO).await.unwrap());
-    assert_eq!((package(&one), package(&two)), ("a".to_owned(), "b".to_owned()));
-    fail(&database, &one.ticket, "no access").await.unwrap().unwrap();
-    answer(&database, &two, found(vec![])).await.unwrap();
-    // The other one comes first, also with more looks.
+    let other = look(&database, TWO).await.unwrap();
+    assert_eq!(package(&other), "a");
+    fail(&database, &other.ticket, "no access").await.unwrap().unwrap();
     assert_eq!(package(&look(&database, ONE).await.unwrap()), "b");
     assert_eq!(package(&look(&database, ONE).await.unwrap()), "a");
 }
@@ -433,15 +525,18 @@ async fn a_model_that_failed_a_check_three_times_does_not_get_it_again(database:
     let cancelled: i64 = sqlx::query_scalar(sql).fetch_one(&database).await.unwrap();
     assert!(release(&database, SHOP, cancelled).await.unwrap());
     let db = &mut *database.acquire().await.unwrap();
-    for _ in 0..3 {
-        let line = left(db, SHOP, ONE).await.unwrap().line;
-        assert!(line.contains("this model can look at 1 checks"), "{line}");
-        let task = look(&database, ONE).await.unwrap();
+    // The failures of the two kinds of look count together.
+    for kind in [Kind::Hint, Kind::Suspect, Kind::Suspect] {
+        let task = next(&database, Some(kind)).await.unwrap();
         fail(&database, &task.ticket, "no access").await.unwrap().unwrap();
     }
-    assert!(look(&database, ONE).await.is_none());
-    let line = left(db, SHOP, ONE).await.unwrap().line;
-    assert!(line.contains("1 checks need a look, this model can look at 0 checks"), "{line}");
+    assert!(look(&database, ONE).await.is_none() && hint(&database, ONE).await.is_none());
+    let text = no_task(&[Kind::Suspect], ONE, &left(db, &models(), SHOP, ONE).await.unwrap());
+    assert!(
+        text.contains("failed the 1 checks that wait, so another model must do them"),
+        "{text}"
+    );
+    assert!(text.ends_with("decide 0 wait, 0 run."), "{text}");
     assert!(look(&database, TWO).await.is_some());
 
     push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
@@ -453,10 +548,10 @@ async fn agents_at_the_same_time_look_at_different_checks(database: PgPool) {
     tables(&database).await;
     let checks = ["a", "b", "c", "d", "e"].map(|package| check("no-panic", package, "1"));
     push(&database, SHOP, "c1", &checks).await.unwrap();
-    let ask = async |models: &[&'static str]| {
+    let ask = async |kind: Kind, models: &[&'static str]| {
         let asks = models.iter().map(|model| {
             let (database, model) = (database.clone(), *model);
-            tokio::spawn(async move { look(&database, model).await })
+            tokio::spawn(async move { take(&database, SHOP, &[kind], model, ANA).await.unwrap() })
         });
         let mut packages = Vec::new();
         for ask in asks.collect::<Vec<_>>() {
@@ -465,13 +560,13 @@ async fn agents_at_the_same_time_look_at_different_checks(database: PgPool) {
         packages.sort();
         packages
     };
-    // Two models, and each check has one look.
-    assert_eq!(ask(&[ONE, TWO, ONE, TWO]).await.len(), 4);
-    let counts = "SELECT count(DISTINCT data->>'package') FROM jobs";
-    let different: i64 = sqlx::query_scalar(counts).fetch_one(&database).await.unwrap();
-    assert_eq!(different, 4);
+    // Each check has one suspect look, of any model.
+    let all = ["a", "b", "c", "d", "e"];
+    assert_eq!(ask(Kind::Suspect, &[ONE, TWO, ONE, TWO, ONE, TWO, ONE, TWO]).await, all);
+    // The hints of different models go to the checks with the fewest looks.
+    assert_eq!(ask(Kind::Hint, &["v", "w", "x", "y", "z"]).await, all);
     // One model never gets the same check two times.
-    assert_eq!(ask(&[THREE; 8]).await, ["a", "b", "c", "d", "e"]);
+    assert_eq!(ask(Kind::Hint, &[THREE; 8]).await, all);
 }
 
 #[test]
@@ -491,12 +586,12 @@ async fn an_old_answer_after_the_newer_one_has_a_review_of_its_own(database: PgP
     tables(&database).await;
     let list = |hash| [check("no-panic", "crates/list", hash)];
     push(&database, SHOP, "c1", &list("1")).await.unwrap();
-    let old = look(&database, THREE).await.unwrap();
+    let old = hint(&database, THREE).await.unwrap();
     push(&database, SHOP, "c2", &list("2")).await.unwrap();
-    looks(&database, vec![place("a.rs")]).await;
+    looked(&database, vec![place("a.rs")]).await;
     answer(&database, &old, found(vec![place("a.rs"), place("b.rs")])).await.unwrap();
 
-    // The review of the newer looks stays. The other one has only the new report, on the new code.
+    // The review of the newer look stays. The other one has only the new report, on the new code.
     let (one, two) = (next(&database, None).await.unwrap(), next(&database, None).await.unwrap());
     assert_eq!((&*one.task.commit, files(&one)), ("c2", vec!["a.rs"]));
     assert_eq!((&*two.task.commit, files(&two)), ("c2", vec!["b.rs"]));
@@ -508,7 +603,7 @@ async fn an_old_answer_after_the_newer_one_has_a_review_of_its_own(database: PgP
 /// The task of the second review of three places: the first one says right, right and wrong.
 async fn second_review(database: &PgPool) -> Taken {
     push(database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
-    looks(database, vec![place("a.rs"), place("b.rs"), place("c.rs")]).await;
+    looked(database, vec![place("a.rs"), place("b.rs"), place("c.rs")]).await;
     let first = next(database, None).await.unwrap();
     answer(database, &first, Answer::Outcomes(vec![right(), right(), wrong()])).await.unwrap();
     next(database, None).await.unwrap()
@@ -526,12 +621,10 @@ async fn the_verdicts_of_an_old_review_count(database: PgPool) {
     let decide = next(&database, None).await.unwrap();
     assert_eq!((decide.kind, files(&decide)), (Kind::Decide, vec!["b.rs"]));
 
-    // The text of the rule changed, so the wrong report comes back when only one of the two models finds it again.
-    for places in [vec![place("c.rs")], vec![]] {
-        let model = if places.is_empty() { TWO } else { ONE };
-        let task = look(&database, model).await.unwrap();
-        answer(&database, &task, found(places)).await.unwrap();
-    }
+    // The text of the rule changed, so the wrong report comes back when it is found again, also by a hint.
+    let other = hint(&database, THREE).await.unwrap();
+    answer(&database, &other, found(vec![place("c.rs")])).await.unwrap();
+    looked(&database, vec![]).await;
     let first = next(&database, None).await.unwrap();
     assert_eq!(files(&first), ["a.rs", "b.rs", "c.rs"]);
 
@@ -546,7 +639,7 @@ async fn an_old_review_does_not_change_a_newer_verdict(database: PgPool) {
     tables(&database).await;
     let second = second_review(&database).await;
     push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
-    looks(&database, vec![]).await;
+    looked(&database, vec![]).await;
     let review = next(&database, None).await.unwrap();
     agree(&database, &review, vec![Outcome::Closed("It is gone.".to_owned()); 3]).await;
     answer(&database, &second, Answer::Outcomes(vec![right(), right(), wrong()])).await.unwrap();
@@ -561,7 +654,7 @@ async fn a_wrong_report_comes_back_only_with_a_new_text_of_the_rule(database: Pg
         let package_hash = package.to_owned();
         let check = Check { package_hash, ..check("no-panic", "crates/list", rule) };
         push(&database, SHOP, "c", &[check]).await.unwrap();
-        looks(&database, vec![place("a.rs")]).await;
+        looked(&database, vec![place("a.rs")]).await;
         next(&database, None).await
     };
     agree(&database, &review_of("r1", "p1").await.unwrap(), vec![wrong()]).await;
@@ -580,7 +673,7 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
     let gone = [check("no-panic", "crates/text", "1"), check("no-copy", "crates/list", "1")];
     push(&database, SHOP, "c1", &[from_ref(&list), &gone[..]].concat()).await.unwrap();
     for _ in 0..3 {
-        looks(&database, vec![place("a.rs")]).await;
+        looked(&database, vec![place("a.rs")]).await;
     }
     let mut reviews = Vec::new();
     while let Some(review) = next(&database, None).await {
@@ -609,8 +702,8 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
     let closed = Find { verdict: Some(Verdict::Closed), ..Find::default() };
     assert_eq!(reports::list(&database, &closed).await.unwrap().rows.len(), 2);
     // Nobody looks at their checks.
-    assert_eq!(look(&database, THREE).await.unwrap().task.check.package, "crates/list");
-    assert!(look(&database, THREE).await.is_none());
+    assert_eq!(hint(&database, THREE).await.unwrap().task.check.package, "crates/list");
+    assert!(hint(&database, THREE).await.is_none());
 }
 
 #[sqlx::test]
@@ -635,21 +728,23 @@ async fn each_model_looks_at_what_changed_after_its_own_last_look(database: PgPo
     assert!(text.contains("Difference: git diff c1 c2 -- crates/list\n"), "{text}");
     assert!(text.contains(r#""file": "a.rs""#), "{text}");
     // The other model never looked at this package.
-    let other = look(&database, TWO).await.unwrap();
+    let other = hint(&database, TWO).await.unwrap();
     assert_eq!(other.task.base, None);
     answer(&database, &other, found(vec![])).await.unwrap();
     // A task that failed checked nothing.
     fail(&database, &second.ticket, "no access").await.unwrap().unwrap();
     let third = suspect("c3", "r1").await;
     assert_eq!(third.task.base.as_deref(), Some("c1"));
-    assert_eq!(look(&database, TWO).await.unwrap().task.base.as_deref(), Some("c2"));
+    assert_eq!(hint(&database, TWO).await.unwrap().task.base.as_deref(), Some("c2"));
 
     // The answer of the third one comes after that of the fourth one, and the fourth one is still the newest.
     let fourth = suspect("c4", "r1").await;
     assert_eq!(fourth.task.base.as_deref(), Some("c1"));
     answer(&database, &fourth, found(vec![])).await.unwrap();
     answer(&database, &third, found(vec![])).await.unwrap();
-    assert_eq!(suspect("c5", "r1").await.task.base.as_deref(), Some("c4"));
+    // A hint starts at the last look of each kind.
+    pushed("c5", "r1").await;
+    assert_eq!(hint(&database, ONE).await.unwrap().task.base.as_deref(), Some("c4"));
     assert_eq!(suspect("c6", "r2").await.task.base, None);
 }
 
@@ -667,46 +762,46 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
     };
     // The first looks are about the full package.
     pushed("c1").await;
-    looks(&database, vec![]).await;
+    looked(&database, vec![]).await;
     hours_pass().await;
     assert_eq!(pushed("c1").await, 0);
 
-    // Two models look at the change first.
+    // The suspect look at the change comes first. A hint is not enough.
     pushed("c2").await;
-    let change = look(&database, ONE).await.unwrap();
-    answer(&database, &change, found(vec![])).await.unwrap();
+    let other = hint(&database, TWO).await.unwrap();
+    answer(&database, &other, found(vec![])).await.unwrap();
     hours_pass().await;
     assert_eq!(pushed("c2").await, 0);
-    let change = look(&database, TWO).await.unwrap();
-    answer(&database, &change, found(vec![])).await.unwrap();
+    looked(&database, vec![]).await;
     assert_eq!(pushed("c2").await, 1);
     assert_eq!(pushed("c2").await, 0);
 
     // A change before the full check starts takes its place, and the hours start again.
     assert_eq!(pushed("c3").await, 1);
-    for model in [ONE, TWO] {
-        let change = look(&database, model).await.unwrap();
-        assert_eq!(change.task.base.as_deref(), Some("c2"));
-        answer(&database, &change, found(vec![place("a.rs")])).await.unwrap();
-    }
+    let change = look(&database, ONE).await.unwrap();
+    assert_eq!(change.task.base.as_deref(), Some("c2"));
+    answer(&database, &change, found(vec![place("a.rs")])).await.unwrap();
     let review = next(&database, None).await.unwrap();
     agree(&database, &review, vec![right()]).await;
     assert_eq!(pushed("c3").await, 0);
     hours_pass().await;
+    // A hint about the change that ends when the full check is due is no hint about the full package.
+    let other = hint(&database, TWO).await.unwrap();
+    assert_eq!(other.task.base.as_deref(), Some("c2"));
     assert_eq!(pushed("c3").await, 1);
+    let said = answer(&database, &other, found(vec![])).await.unwrap();
+    assert!(said.contains("its full check is due now"), "{said}");
+    assert_eq!(hint(&database, TWO).await.unwrap().task.base, None);
 
     // It is behind a new check of another package.
     let checks = [list("c3"), check("no-panic", "crates/text", "1")];
     assert_eq!(push(&database, SHOP, "c3", &checks).await.unwrap(), 1);
-    for model in [ONE, TWO] {
-        let text = look(&database, model).await.unwrap();
-        assert_eq!(text.task.check.package, "crates/text");
-        answer(&database, &text, found(vec![])).await.unwrap();
-        let full = look(&database, model).await.unwrap();
-        assert_eq!((&*full.task.check.package, full.task.base), ("crates/list", None));
-        let places = found(vec![place("a.rs"), place("b.rs")]);
-        done(&database, &full.ticket, &places).await.unwrap().unwrap();
-    }
+    let text = look(&database, ONE).await.unwrap();
+    assert_eq!(text.task.check.package, "crates/text");
+    answer(&database, &text, found(vec![])).await.unwrap();
+    let full = look(&database, ONE).await.unwrap();
+    assert_eq!((&*full.task.check.package, &full.task.base), ("crates/list", &None));
+    answer(&database, &full, found(vec![place("a.rs"), place("b.rs")])).await.unwrap();
     // Its review is a new one, also with the same hashes.
     let review = next(&database, None).await.unwrap();
     assert_eq!(files(&review), ["a.rs", "b.rs"]);
@@ -748,12 +843,12 @@ async fn the_suspect_jobs_of_before_become_checks(database: PgPool) {
     add("suspect", "waits", "c2", json!({}), "waiting").await;
     migrator.run(&database).await.unwrap();
 
-    let sql = "SELECT package, commit, looked_by, had_difference, is_full, changed_at < now() - INTERVAL '1 hour' FROM checks ORDER BY 1";
-    let checks: Vec<(String, String, Vec<String>, bool, bool, bool)> =
+    let sql = "SELECT package, commit, suspected_by, had_difference, is_full, changed_at < now() - INTERVAL '1 hour' FROM checks ORDER BY 1";
+    let checks: Vec<(String, String, Option<String>, bool, bool, bool)> =
         sqlx::query_as(sql).fetch_all(&database).await.unwrap();
     let row = |package: &str, commit: &str, is_done: bool, had_difference, is_full| {
-        let looked_by = if is_done { vec![ONE.to_owned()] } else { vec![] };
-        (package.to_owned(), commit.to_owned(), looked_by, had_difference, is_full, true)
+        let suspected_by = is_done.then(|| ONE.to_owned());
+        (package.to_owned(), commit.to_owned(), suspected_by, had_difference, is_full, true)
     };
     assert_eq!(
         checks,
@@ -770,18 +865,18 @@ async fn the_suspect_jobs_of_before_become_checks(database: PgPool) {
     assert_eq!(open, ["review changed", &format!("suspect runs {ONE}")]);
 
     // The AI that had a task ends it. The next look is about what changed after the last one.
-    assert_eq!(done(&database, "ticket", &found(vec![])).await.unwrap().unwrap().said, "Saved.");
+    assert_eq!(
+        done(&database, &models(), "ticket", &found(vec![])).await.unwrap().unwrap().said,
+        "Saved."
+    );
     let waits = look(&database, ONE).await.unwrap();
     assert_eq!((&*waits.task.check.package, waits.task.base.as_deref()), ("waits", Some("c1")));
     let quiet = look(&database, ONE).await.unwrap();
     assert_eq!((&*quiet.task.check.package, quiet.task.base), ("quiet", None));
     assert!(look(&database, ONE).await.is_none());
-    // The second model ends the check. The closed report of the review that waited is in the new one.
-    let mut other = look(&database, TWO).await.unwrap();
-    while other.task.check.package != "changed" {
-        other = look(&database, TWO).await.unwrap();
-    }
-    answer(&database, &other, found(vec![])).await.unwrap();
+    // The package changes. The closed report of the review that waited is in the new one.
+    push(&database, SHOP, "c3", &[check("no-panic", "changed", "1")]).await.unwrap();
+    looked(&database, vec![]).await;
     let review = next(&database, Some(Kind::Review)).await.unwrap();
     assert_eq!(
         (review.task.reports.clone(), next(&database, Some(Kind::Review)).await.is_none()),

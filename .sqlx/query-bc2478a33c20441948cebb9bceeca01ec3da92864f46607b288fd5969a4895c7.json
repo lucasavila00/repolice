@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NOT NULL\n             ORDER BY id",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NULL AND job_ended_at(jobs) IS NOT NULL\n             ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -84,7 +84,7 @@
     "parameters": {
       "Left": [
         "Text",
-        "Text",
+        "TextArray",
         "Jsonb"
       ]
     },
@@ -98,5 +98,5 @@
       true
     ]
   },
-  "hash": "6eea5b84e87643cbbc980e8126a3457c547d7e27487883835aede6fea5e51397"
+  "hash": "bc2478a33c20441948cebb9bceeca01ec3da92864f46607b288fd5969a4895c7"
 }

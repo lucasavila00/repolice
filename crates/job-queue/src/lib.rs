@@ -241,14 +241,14 @@ pub async fn release(db: &mut PgConnection, queue: &str, id: i64) -> sqlx::Resul
     .await
 }
 
-/// The jobs with this name that have no end: those that wait, the paused ones, and those that a worker has.
-pub async fn open(db: &mut PgConnection, queue: &str, name: &str) -> sqlx::Result<Vec<Job>> {
+/// The jobs with one of these names that have no end: those that wait, the paused ones, and those that a worker has.
+pub async fn open(db: &mut PgConnection, queue: &str, names: &[&str]) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
         r#"SELECT id, queue, name, "group", data, lock_token, result
-             FROM jobs WHERE queue = $1 AND name = $2 AND job_ended_at(jobs) IS NULL ORDER BY id"#,
+             FROM jobs WHERE queue = $1 AND name = ANY($2) AND job_ended_at(jobs) IS NULL ORDER BY id"#,
         queue,
-        name,
+        names as &[&str],
     )
     .fetch_all(db)
     .await
@@ -279,40 +279,40 @@ pub async fn after(
     .await
 }
 
-/// The jobs with this name that have a result, and whose data has all of `part`. The newest one is the last.
+/// The jobs with one of these names that have a result, and whose data has all of `part`. The newest one is the last.
 pub async fn completed(
     db: &mut PgConnection,
     queue: &str,
-    name: &str,
+    names: &[&str],
     part: &Value,
 ) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
         r#"SELECT id, queue, name, "group", data, lock_token, result
-             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NOT NULL
+             FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NOT NULL
              ORDER BY id"#,
         queue,
-        name,
+        names as &[&str],
         part,
     )
     .fetch_all(db)
     .await
 }
 
-/// The jobs with this name that ended with no result, and whose data has all of `part`. The newest one is the last.
+/// The jobs with one of these names that ended with no result, and whose data has all of `part`. The newest one is the last.
 pub async fn failed(
     db: &mut PgConnection,
     queue: &str,
-    name: &str,
+    names: &[&str],
     part: &Value,
 ) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
         r#"SELECT id, queue, name, "group", data, lock_token, result
-             FROM jobs WHERE queue = $1 AND name = $2 AND data @> $3 AND result IS NULL AND job_ended_at(jobs) IS NOT NULL
+             FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NULL AND job_ended_at(jobs) IS NOT NULL
              ORDER BY id"#,
         queue,
-        name,
+        names as &[&str],
         part,
     )
     .fetch_all(db)
