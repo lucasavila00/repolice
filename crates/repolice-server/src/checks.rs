@@ -36,6 +36,9 @@ const LOCK: Duration = Duration::from_secs(2 * 3600);
 /// This number of different models looks at each check before its reports have a review. Nobody checks the answer "no places", and a
 /// model makes the same mistake again. Another model often does not.
 const LOOKS: usize = 2;
+/// A model that failed a check this number of times does not get it again before its code changes. If not, one check that it cannot
+/// do holds it forever.
+const MOST_FAILURES: usize = 3;
 /// A package is quiet when it did not change for this time.
 const QUIET_HOURS: i32 = 3;
 const SAVED: &str = "Saved.";
@@ -186,12 +189,19 @@ struct Row {
 }
 
 impl Row {
-    /// If this model can look at it: it did not finish a look at these hashes, and has none that runs.
-    fn is_for(&self, model: &str, running: &[(i64, Task)]) -> bool {
+    /// If this model can look at it: it did not finish a look at these hashes, has none that runs, and did not fail too often.
+    fn is_for(&self, model: &str, running: &[(i64, Task)], failed: &[Task]) -> bool {
         let has = |(_, task): &(i64, Task)| {
             task.model.as_deref() == Some(model) && task.check == self.check
         };
-        !self.looked_by.iter().any(|one| one == model) && !running.iter().any(has)
+        !self.looked_by.iter().any(|one| one == model)
+            && !running.iter().any(has)
+            && self.failures(failed) < MOST_FAILURES
+    }
+
+    /// How many of these tasks are about it, at these hashes.
+    fn failures(&self, failed: &[Task]) -> usize {
+        failed.iter().filter(|task| task.check == self.check).count()
     }
 }
 
@@ -357,6 +367,17 @@ async fn open(
     jobs.iter().map(|job| Ok((job.id, Task::of(job)?))).collect()
 }
 
+/// The looks of this model that ended with no answer. A look of a cancelled agent is none of them: `release` deletes it.
+async fn failed(
+    db: &mut PgConnection,
+    repository: &str,
+    model: &str,
+) -> Result<Vec<Task>, Failure> {
+    let of_model = json!({ "model": model });
+    let jobs = job_queue::failed(db, repository, Kind::Suspect.name(), &of_model).await?;
+    jobs.iter().map(Task::of).collect()
+}
+
 /// Removes the `review` and `decide` tasks that no AI has and whose check `is_old` names.
 async fn remove_reviews(
     db: &mut PgConnection,
@@ -370,7 +391,7 @@ async fn remove_reviews(
     Ok(())
 }
 
-/// The suspect job for this model: of the checks that it can look at, the one with the fewest looks.
+/// The suspect job for this model: of the checks that it can look at, the one with the fewest looks. Those that it failed come last.
 async fn look(
     db: &mut PgConnection,
     repository: &str,
@@ -378,13 +399,14 @@ async fn look(
 ) -> Result<Option<NewJob>, Failure> {
     hold(db, repository).await?;
     let running = open(db, repository, Kind::Suspect).await?;
+    let failed = failed(db, repository, model).await?;
     let mut rows = rows(db, repository).await?;
-    rows.retain(|row| row.is_for(model, &running));
+    rows.retain(|row| row.is_for(model, &running, &failed));
     let next = rows.into_iter().min_by_key(|row| {
         // A look that runs counts too. If not, all the agents that ask at the same time look at one check.
         let runs = running.iter().filter(|(_, task)| task.check == row.check).count();
         // A change comes before a package that is quiet, and then the one that waits for the longest time.
-        (row.looked_by.len() + runs, row.is_full, row.changed_at)
+        (row.failures(&failed) > 0, row.looked_by.len() + runs, row.is_full, row.changed_at)
     });
     let Some(Row { commit, check, is_full, .. }) = next else { return Ok(None) };
     let base = if is_full {
@@ -477,9 +499,10 @@ pub struct Left {
 /// What is left to do, for an AI of the model `model`.
 pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Result<Left, Failure> {
     let running = open(db, repository, Kind::Suspect).await?;
+    let failed = failed(db, repository, model).await?;
     let rows = rows(db, repository).await?;
     let need = rows.iter().filter(|row| row.looked_by.len() < LOOKS).count();
-    let can = rows.iter().filter(|row| row.is_for(model, &running)).count();
+    let can = rows.iter().filter(|row| row.is_for(model, &running, &failed)).count();
     let runs = running.len();
     let mut line = format!(
         "suspect {need} checks need a look, this model can look at {can} checks, {runs} run"
