@@ -2,12 +2,16 @@
 
 repolice is a linter. Its rules are free-form text, so a model does the matching. An example of a rule: "the role of a package decides what is in it".
 
-It checks the packages that changed, one rule and one package at a time. Each check is a task in a queue. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get pull requests and GitHub issues.
+It checks the packages that changed, one rule and one package at a time. Each check is a task in a queue. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
 
-It must show only real work:
+It is like an issue tracker with a filter:
 
-- **A real problem** is corrected in a pull request. When that is much work, you get an issue: a report, which can wait.
-- **A wrong result** is a defect of the linter. The rule then gives no more tasks, until somebody corrects its text.
+1. **Initial reports:** a cheap model finds the places that can break a rule.
+2. **Checked reports:** a strong model checks each one, and only the right ones stay.
+
+What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)).
+
+**Not yet:** today the second step still opens a pull request or an issue, and one wrong report stops its rule. [#20](https://github.com/lucasavila00/repolice/issues/20) changes this.
 
 repolice calls no model and starts no agent.
 
@@ -33,7 +37,7 @@ Say this to your AI, in a checkout of the repository:
 | --- | --- |
 | "Push the checks of this repository to repolice" | The AI runs `repolice push`. Each rule and package that changed is a new task |
 | "Do the suspect tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI searches for places that break a rule. A cheap model is enough |
-| "Do the review tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI checks each place, and opens a pull request or an issue. Use a strong model |
+| "Do the review tasks of repolice for `<owner>/<name>` until the queue is empty, each one in its own new subagent" | The AI checks each report. Use a strong model |
 
 The AI needs the program `repolice` only for the first one. It needs git and Rust:
 

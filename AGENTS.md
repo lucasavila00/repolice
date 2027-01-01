@@ -34,6 +34,7 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
 | The server of repolice does tasks itself, for example with model calls. | A worker is always a separate program that uses `take` and `done` ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
+| repolice corrects code, opens pull requests, writes GitHub issues or closes reports. | It ends at a list of checked reports ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). |
 | A release of repolice restarts aula-cloud, which is on the same VM. | Only the containers of repolice restart. |
 
 ## The pages
