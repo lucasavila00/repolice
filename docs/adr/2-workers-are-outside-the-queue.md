@@ -1,28 +1,22 @@
-# 2. Workers are outside the queue
+# 2. Jobs, dequeue, and workers outside the server
 
-Date: 2027-01-01. Status: accepted. The part about jobs for code is not built yet ([#5](https://github.com/lucasavila00/repolice/issues/5)).
+Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and the sensor are not built yet ([#5](https://github.com/lucasavila00/repolice/issues/5)).
 
 ## Decision
 
-**A worker is never a part of repolice.** repolice has the tasks. What does a task is another program, which takes it with `take` and answers it with `done`.
+**The queue has the design of BullMQ, in our own code and on our table in Postgres.** It has two primitives:
 
-This is true for each worker: an agent such as Claude Code or OpenCode, and also a small program of ours that calls a model with no agent ([#5](https://github.com/lucasavila00/repolice/issues/5)). Such a program runs in its own container, with its own configuration. For the tasks of agents, it uses the same public interface as each other worker, and not the database.
+- **A job**: a name, a key and data. The queue does not know what a name means, who does the job, or what made it. All jobs are the same: each one is saved, has a lock, and is tried again when it fails. A job can add other jobs.
+- **`dequeue`**: a worker asks for the names that it can do, and gets the next job.
 
-**The queue has jobs for agents and jobs for code.** It is one queue, and only the handler is different:
+**Only `dequeue` knows about cron.** A cron is a name and a time to sleep. When a worker calls `dequeue`, no job with this name is open, and the last one ended longer ago than this time, `dequeue` adds the job. From then on, it is a job as each other one.
 
-- **An agent** takes its job with `take` and answers it with `done`. These are `suspect`, `review` and `decide`.
-- **Code of ours** takes its job from the queue directly, with `job-queue`. It runs in the deployment of repolice, in its own container. `take` never gives such a job to an agent.
+**The server does no job.** It has the pages and MCP. A worker does the jobs. A worker is a loop: `dequeue`, call the handler of the name, then say that the job is done or that it failed. There are two:
 
-A job of each kind can add new jobs.
+- **One generic worker in the deployment**, in one container next to the server. It does each job that it has a handler for. It uses the queue directly, so it needs no sign-in.
+- **An agent**, such as Claude Code or OpenCode, on the computer of a person. It does the same with `take` and `done`, through MCP.
 
-**To get the next job, there is one function, and it has two sources inside:**
-
-- **A cron function.** When its sleep ended, the queue makes an event for it. The event is not saved in the table.
-- **The table in Postgres**, with the jobs that somebody added.
-
-So a worker asks the queue for work, and does not know from which source it came. We write this in `job-queue`: our table is enough, and we do not use BullMQ.
-
-The first cron function is the **sensor**. It runs, sleeps 1 minute after its end, and runs again. So two never run at the same time, and a slow run only makes the next one later. It looks at what changed, adds the large jobs, and ends: for each repository, it fetches the main branch, finds the checks with the same code as `repolice push`, and adds the `suspect` jobs. Then agents do them.
+**The first cron is the `sensor`**, one for each repository, with a sleep of 1 minute after its end. Its handler fetches the main branch, finds the checks with the same code as `repolice push`, and adds the `suspect` jobs of what changed. Later, the same worker gets handlers for `suspect`, `review` and `decide`, with a model and the shell of [ADR 4](4-the-shell-of-the-worker.md).
 
 `repolice push` stays, for a repository that has no sensor.
 
@@ -34,7 +28,6 @@ The first cron function is the **sensor**. It runs, sleeps 1 minute after its en
 
 ## What follows
 
-- The server calls no model, and starts no worker.
-- The server does not read git, and has no access to a repository. The sensor does, in its own container.
-- A new kind of work is a new kind of job, with a handler. It is not a new queue, a timer of its own or a second way to sign in.
-- The server does not know which kind of worker took a task. It only saves its name.
+- The server calls no model, reads no git and starts no worker.
+- New work is a new name and a handler in the worker. It is not a new kind of job, a new container, a timer or a second way to sign in.
+- The queue does not know which worker took a job. It only saves its name.
