@@ -16,6 +16,7 @@ getrandom = "0.4"
 job-queue = { path = "../job-queue" }
 maud = "0.28"
 openidconnect = { version = "4", default-features = false }
+repolice-core = { path = "../repolice-core" }
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
 rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = "1"

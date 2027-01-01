@@ -42,6 +42,10 @@ writes only its own folder:
 [`run.md`](prompts/run.md) is the prompt of the agent that starts a run, and it names the model of each role. The prompts are
 in the program, so a repository that uses repolice has no copy of them:
 
+| Command of the server | What it does |
+| --- | --- |
+| `repolice push <url>` | It sends each pair of the last commit, with its hashes, to the queue of `repolice-server`, and prints how many are new. The MCP tool `push` of the server gives the URL, which works for five minutes |
+
 | Command of each role | What it does |
 | --- | --- |
 | `repolice prompt run`, `repolice prompt suspect`, `repolice prompt review` | It prints a prompt |
@@ -68,6 +72,7 @@ A package with no suspicion is not sure to be correct: no agent found a problem 
 
 | Work | Who does it |
 | --- | --- |
+| Find the packages, the rules and their hashes | `repolice-git` |
 | Decide which work is left for a pair, and check an answer | `repolice-core` |
 | Check a suspicion, correct the code, and write an issue | The strong agent |
 

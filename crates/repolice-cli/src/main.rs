@@ -38,6 +38,10 @@
 //! [`run.md`](prompts/run.md) is the prompt of the agent that starts a run, and it names the model of each role. The prompts are
 //! in the program, so a repository that uses repolice has no copy of them:
 //!
+//! | Command of the server | What it does |
+//! | --- | --- |
+//! | `repolice push <url>` | It sends each pair of the last commit, with its hashes, to the queue of `repolice-server`, and prints how many are new. The MCP tool `push` of the server gives the URL, which works for five minutes |
+//!
 //! | Command of each role | What it does |
 //! | --- | --- |
 //! | `repolice prompt run`, `repolice prompt suspect`, `repolice prompt review` | It prints a prompt |
@@ -64,6 +68,7 @@
 //!
 //! | Work | Who does it |
 //! | --- | --- |
+//! | Find the packages, the rules and their hashes | `repolice-git` |
 //! | Decide which work is left for a pair, and check an answer | `repolice-core` |
 //! | Check a suspicion, correct the code, and write an issue | The strong agent |
 //!
@@ -85,15 +90,15 @@
 //! `repolice prompt run` and does what it prints.
 //! It needs no script of a tool: each AI that can start an agent with a prompt and a model can run repolice. A tool that has
 //! a script for it can use the script, such as `repolice-workflow.js` of this repository for the Workflow tool of Claude Code.
-mod repo;
-
 use std::io::{self, Read};
+use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
-use repo::{OUTCOMES, Repo, SUSPICIONS, rule_path};
-use repolice_core::{Outcomes, Pair, Status, Suspicions};
+use repolice_core::{Check, Outcomes, Pair, Status, Suspicions};
+use repolice_git::{OUTCOMES, Repo, SUSPICIONS, rule_path};
 
-const USAGE: &str = "Use one of these commands: repolice prompt run|suspect|review | repolice todo suspect | repolice suspect <pair> | repolice todo review | \
+const USAGE: &str = "Use one of these commands: repolice push <url> | repolice prompt run|suspect|review | repolice todo suspect | repolice suspect <pair> | repolice todo review | \
                      repolice wrong <pair> <place> \"<why>\" | repolice corrected <pair> <place> \"<now>\" | \
                      repolice report <pair> <place> <issue>";
 
@@ -101,6 +106,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
+        ["push", url] => push(url),
         ["prompt", "run"] => prompt(include_str!("../prompts/run.md")),
         ["prompt", "suspect"] => prompt(include_str!("../prompts/suspect.md")),
         ["prompt", "review"] => prompt(include_str!("../prompts/review.md")),
@@ -123,20 +129,39 @@ fn main() -> ExitCode {
     }
 }
 
+/// Sends the checks of the last commit to `url`, which the MCP tool `push` of the server gave.
+fn push(url: &str) -> Result<(), String> {
+    let repo = Repo::open(Path::new("."))?;
+    repo.check_pushed()?;
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .new_agent();
+    let failed = |error: ureq::Error| format!("Cannot send the checks to the server: {error}.");
+    let mut answer = agent.post(url).send_json(repo.checks()?).map_err(failed)?;
+    let text = answer.body_mut().read_to_string().map_err(failed)?;
+    if !answer.status().is_success() {
+        return Err(text.trim_end().to_owned());
+    }
+    println!("{}", text.trim_end());
+    Ok(())
+}
+
 fn prompt(text: &str) -> Result<(), String> {
     print!("{text}");
     Ok(())
 }
 
 fn todo_suspect() -> Result<(), String> {
-    let repo = Repo::open()?;
+    let repo = Repo::open(Path::new("."))?;
     repo.check_committed()?;
     let pairs = repo.pairs()?;
     delete_old(&repo, SUSPICIONS, &pairs)?;
     for pair in &pairs {
-        let (rule, package) = hashes(&repo, pair)?;
+        let Check { rule_hash, package_hash, .. } = repo.check(pair)?;
         let suspicions: Option<Suspicions> = repo.read(SUSPICIONS, pair)?;
-        if suspicions.is_none_or(|suspicions| suspicions.is_old(&rule, &package)) {
+        if suspicions.is_none_or(|suspicions| suspicions.is_old(&rule_hash, &package_hash)) {
             println!("{pair}  {}  {}", rule_path(pair), pair.package);
         }
     }
@@ -144,7 +169,7 @@ fn todo_suspect() -> Result<(), String> {
 }
 
 fn todo_review() -> Result<(), String> {
-    let repo = Repo::open()?;
+    let repo = Repo::open(Path::new("."))?;
     let pairs = repo.pairs()?;
     delete_old(&repo, OUTCOMES, &pairs)?;
     for pairs in pairs.chunk_by(|a, b| a.package == b.package) {
@@ -166,10 +191,10 @@ fn todo_review() -> Result<(), String> {
 }
 
 fn suspect(name: &str) -> Result<(), String> {
-    let repo = Repo::open()?;
+    let repo = Repo::open(Path::new("."))?;
     repo.check_committed()?;
     let pair = find(&repo, name)?;
-    let (rule, package) = hashes(&repo, &pair)?;
+    let Check { rule_hash: rule, package_hash: package, .. } = repo.check(&pair)?;
     let last: Option<Suspicions> = repo.read(SUSPICIONS, &pair)?;
     if last.is_some_and(|last| !last.is_old(&rule, &package)) {
         return Err(format!(
@@ -193,7 +218,7 @@ fn report(name: &str, place: &str, issue: &str) -> Result<(), String> {
 
 /// Saves how a suspicion ended.
 fn end(name: &str, place: &str, status: Status) -> Result<(), String> {
-    let repo = Repo::open()?;
+    let repo = Repo::open(Path::new("."))?;
     let pair = find(&repo, name)?;
     let place = place.parse().map_err(|_| format!("`{place}` is not the number of a place."))?;
     let suspicions: Suspicions =
@@ -214,11 +239,6 @@ fn open(
 ) -> Result<Vec<usize>, String> {
     let file_text = |file: &str| file_text(repo, pair, file);
     Ok(suspicions.open(outcomes, &repo.text(&rule_path(pair))?, &file_text))
-}
-
-/// The hashes that git has now for the rule and the package.
-fn hashes(repo: &Repo, pair: &Pair) -> Result<(String, String), String> {
-    Ok((repo.hash(&rule_path(pair))?, repo.hash(&pair.package.0)?))
 }
 
 fn delete_old(repo: &Repo, folder: &str, pairs: &[Pair]) -> Result<(), String> {

@@ -1,10 +1,28 @@
-//! The repository: what git, cargo and pnpm say about it, and the files of the pairs.
+//! # What it is
+//!
+//! A checkout of a repository that uses repolice: what git, cargo and pnpm say about its rules and its packages.
+//!
+//! # What it refuses
+//!
+//! - **The server and the network.** The caller sends the checks, or adds them to its queue: `repolice push` is one caller, and the
+//!   server can be another.
+//! - **A decision.** `repolice-core` has the words, and says what an answer needs.
+//!
+//! # What it exports
+//!
+//! | `Repo` | What it does |
+//! | --- | --- |
+//! | `open` | It finds the packages of the checkout at a folder |
+//! | `checks` | It gives each rule and package of the last commit, with their hashes of git |
+//! | `check_pushed` | It stops when no remote has the last commit: who does a check must be able to read it |
+//! | The others | The commands that keep their results as files in git use them |
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use repolice_core::{Config, Package, Pair, Workspace};
+use repolice_core::{Check, Checks, Config, Package, Pair, Workspace};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -38,11 +56,9 @@ struct PnpmPackage {
 }
 
 impl Repo {
-    /// The repository of the current folder.
-    pub fn open() -> Result<Self, String> {
-        let root = PathBuf::from(
-            run(Path::new("."), "git", &["rev-parse", "--show-toplevel"])?.trim_end(),
-        );
+    /// The repository that has `folder`.
+    pub fn open(folder: &Path) -> Result<Self, String> {
+        let root = PathBuf::from(run(folder, "git", &["rev-parse", "--show-toplevel"])?.trim_end());
         let config = fs::read_to_string(root.join("repolice.json")).map_err(|error| {
             format!("Cannot read repolice.json at the root of the repository: {error}.")
         })?;
@@ -52,6 +68,34 @@ impl Repo {
             members.extend(workspace_members(&root, *workspace)?);
         }
         Ok(Self { packages: config.packages(members)?, root })
+    }
+
+    /// All the checks of the last commit.
+    pub fn checks(&self) -> Result<Checks, String> {
+        self.check_committed()?;
+        let checks = self.pairs()?.iter().map(|pair| self.check(pair)).collect::<Result<_, _>>()?;
+        let commit = self.git(&["rev-parse", "HEAD"])?.trim_end().to_owned();
+        Ok(Checks { commit, checks })
+    }
+
+    /// A pair with the hashes that git has for it in the last commit.
+    pub fn check(&self, pair: &Pair) -> Result<Check, String> {
+        Ok(Check {
+            rule: pair.rule.clone(),
+            package: pair.package.0.clone(),
+            rule_hash: self.hash(&rule_path(pair))?,
+            package_hash: self.hash(&pair.package.0)?,
+        })
+    }
+
+    /// Stops when no branch of a remote has the last commit.
+    pub fn check_pushed(&self) -> Result<(), String> {
+        match self.git(&["for-each-ref", "--contains", "HEAD", "refs/remotes"])?.as_str() {
+            "" => {
+                Err("The last commit is only on this computer. Push it with git first.".to_owned())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Each pair, in the order of the packages and then of the rules.
@@ -86,7 +130,7 @@ impl Repo {
     }
 
     /// The hash that git has for a path of the last commit.
-    pub fn hash(&self, path: &str) -> Result<String, String> {
+    fn hash(&self, path: &str) -> Result<String, String> {
         Ok(self.git(&["rev-parse", "--verify", &format!("HEAD:{path}")])?.trim_end().to_owned())
     }
 

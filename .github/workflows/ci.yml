@@ -44,6 +44,8 @@ jobs:
       - run: cargo rdme --check
         working-directory: crates/repolice-core
       - run: cargo rdme --check
+        working-directory: crates/repolice-git
+      - run: cargo rdme --check
         working-directory: crates/repolice-cli
       - run: cargo rdme --check
         working-directory: crates/repolice-server

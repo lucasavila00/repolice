@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use job_queue::{Job, NewJob};
+use repolice_core::{Check, Checks};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -19,20 +20,6 @@ use crate::answer::Failure;
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
 const NO_TICKET: &str = "No open task has this ticket: it has an end, or another AI took it after two hours. Call take for the next one.";
-
-/// A rule to check against a package, with the hashes that git has for them.
-#[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Check {
-    /// The name of the rule: repolice/rules/<rule>.md.
-    pub rule: String,
-    /// The folder of the package, from the root of the repository.
-    pub package: String,
-    /// The hash of the file of the rule: git rev-parse HEAD:repolice/rules/<rule>.md
-    pub rule_hash: String,
-    /// The hash of the folder of the package: git rev-parse HEAD:<package>
-    pub package_hash: String,
-}
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -144,8 +131,7 @@ pub struct Row {
 pub async fn push(
     database: &PgPool,
     repository: &str,
-    commit: &str,
-    checks: &[Check],
+    Checks { commit, checks }: &Checks,
 ) -> Result<u64, Failure> {
     let mut change = database.begin().await?;
     let is_new = |check: &Check| !checks.contains(check);
@@ -154,7 +140,7 @@ pub async fn push(
     })
     .await?;
     let job = |check: &Check| {
-        Task { commit: commit.to_owned(), check: check.clone(), places: vec![] }.job(Kind::Suspect)
+        Task { commit: commit.clone(), check: check.clone(), places: vec![] }.job(Kind::Suspect)
     };
     let jobs = checks.iter().map(job).collect::<Result<Vec<_>, _>>()?;
     let added = job_queue::add(&mut change, repository, &jobs).await?;

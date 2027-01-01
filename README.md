@@ -101,6 +101,7 @@ Only the agents use the commands. The [README of `repolice-cli`](crates/repolice
 
 | Command | What it does |
 | --- | --- |
+| `repolice push` | It sends the checks of the last commit to the server |
 | `repolice prompt run`, `suspect` or `review` | It prints the prompt of an agent |
 | `repolice todo suspect` or `review` | It lists the work that is left for a role |
 | `repolice suspect` | It saves the answer of an agent that searches |
@@ -108,7 +109,11 @@ Only the agents use the commands. The [README of `repolice-cli`](crates/repolice
 
 ## The server (new)
 
-[`repolice-server`](crates/repolice-server/README.md) keeps the checks in a queue, and each AI takes the next one through MCP. It takes the place of the files in `repolice/suspicions/` and `repolice/outcomes/`. It is not complete: no command finds the checks of a repository and pushes them yet, so the steps above are still those to use.
+[`repolice-server`](crates/repolice-server/README.md) keeps the checks in a queue, and each AI takes the next one through MCP. It takes the place of the files in `repolice/suspicions/` and `repolice/outcomes/`. The steps above still work, until the server has been tested.
+
+Connect your AI to the server with MCP, and say "push the checks of this repository to repolice". The AI gets a URL from the server, and runs `repolice push <url>` in your checkout. Then say "take a repolice task, and do it".
+
+To run a server on your computer:
 
 ```sh
 docker compose up --build
@@ -121,7 +126,8 @@ Open http://localhost:8787, and sign in as `dev@example.com` with the password `
 | Folder | What it has |
 | --- | --- |
 | [`crates/repolice-core`](crates/repolice-core/README.md) | The decisions: which work is left, and if an answer is good. No files and no other programs |
-| [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice`: git, the workspaces and the files |
+| [`crates/repolice-git`](crates/repolice-git/README.md) | The checks of a checkout: git, the workspaces and the files |
+| [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice` |
 | [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the page |
 | [`crates/job-queue`](crates/job-queue/README.md) | A job queue in Postgres, which knows nothing of repolice |
 | [`crates/repolice-cli/prompts`](crates/repolice-cli/prompts) | The prompts. They are a part of the program |
