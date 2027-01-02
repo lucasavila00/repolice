@@ -1,5 +1,6 @@
 // The example data. The reports are those of a real run on aula, in reports.json.
 import type {
+  Because,
   Board,
   Call,
   Calls,
@@ -7,6 +8,7 @@ import type {
   Finding,
   Level,
   List,
+  PackageLook,
   Review,
   Step,
   Sum,
@@ -30,6 +32,7 @@ export const REPORTS: readonly Finding[] = found.map((report) => ({
   level: report.verdict === "right" ? LEVELS[report.id % 4] : null,
   waits: report.verdict === "initial" ? STEPS[report.id % 3] : null,
   reviews: [],
+  outdated: report.verdict === "right" && report.id % 5 === 0,
 }));
 
 /** Two reviews that do not agree. */
@@ -80,6 +83,10 @@ export const MANY: readonly Finding[] = (
             verdict,
             level,
             waits,
+            outdated:
+              verdict === "right" &&
+              (report.package.length % 4 === 0 ||
+                (report.package === "crates/aula-runtime" && report.rule === "the-author-decides")),
             why: verdict === "initial" ? null : report.why,
             reviews: waits === "decision" ? REVIEWS : [],
           },
@@ -115,6 +122,25 @@ export const checks = (waits: number, reports: readonly Finding[]): readonly Che
     });
 };
 
+const BECAUSE: readonly (Because | null | undefined)[] = ["code", null, "rule", "code"];
+
+/** One look for each rule: the last one of them had none. */
+export const looks = (name: string): readonly PackageLook[] =>
+  checks(0, MANY)
+    .filter((check) => check.package === name)
+    .map((check, index) => ({
+      check: { ...check, look: BECAUSE[index] == null ? "done" : index === 3 ? "runs" : "waits" },
+      because: BECAUSE[index],
+      changedAt: ago(50),
+      last: {
+        at: ago(200 + index * 60),
+        commit: "27a99a5145486431470ccd728c8cc4ca804d43be",
+        model: "deepseek-v4.1-flash-1214",
+        opinion:
+          "The package is near the goal. The weakest thing is that `size` has two types for the same thing: one in bytes, and one that a page reads.",
+      },
+    }));
+
 export const REPOSITORIES: readonly string[] = ["acme/shop", "lucasavila00/aula"];
 
 export const unreviewed = (reports: readonly Finding[]): readonly Finding[] =>
@@ -122,6 +148,7 @@ export const unreviewed = (reports: readonly Finding[]): readonly Finding[] =>
     ...report,
     verdict: "initial",
     level: null,
+    outdated: false,
     waits: "first",
     why: null,
     reviewedAt: null,
@@ -140,19 +167,23 @@ export function sums(reports: readonly Finding[]): readonly Sum[] {
       report.level,
       report.waits,
       report.archived,
+      report.outdated,
     ].join("|");
   return [...Map.groupBy(reports, key).values()].flatMap((group) =>
-    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict, level, waits, archived }) => ({
-      repository,
-      package: name,
-      rule,
-      sentence: first(sentence),
-      verdict,
-      level,
-      waits,
-      archived,
-      count: group.length,
-    })),
+    group
+      .slice(0, 1)
+      .map(({ repository, package: name, rule, sentence, verdict, level, waits, archived, outdated }) => ({
+        repository,
+        package: name,
+        rule,
+        sentence: first(sentence),
+        verdict,
+        level,
+        waits,
+        archived,
+        outdated,
+        count: group.length,
+      })),
   );
 }
 

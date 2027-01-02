@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE queue = $1 AND name = ANY($2) AND job_ended_at(jobs) IS NULL ORDER BY id",
+  "query": "INSERT INTO jobs (queue, name, key, \"group\", priority, most_attempts, data,\n               lock_token, locked_by, attempts, taken_at, locked_until)\n             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, 1, now(), now() + make_interval(secs => $10)\n               WHERE NOT EXISTS (SELECT FROM paused_groups AS paused WHERE paused.queue = $1 AND paused.\"group\" = $4)\n             ON CONFLICT DO NOTHING\n             RETURNING id, queue, name, \"group\", data, lock_token, result, finished_at",
   "describe": {
     "columns": [
       {
@@ -79,12 +79,31 @@
             "name": "result"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "finished_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Text",
-        "TextArray"
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Float8"
       ]
     },
     "nullable": [
@@ -94,8 +113,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "b27b69118005a1007030b5ed7ad6e66d02b3f982fd06e64a9df1639af4f39403"
+  "hash": "dfa10479d98e60f9b3ae582ad0ee76dafe576056e4db3d9d0a807daab571956a"
 }

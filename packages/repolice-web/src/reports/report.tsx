@@ -9,11 +9,8 @@ import { moment } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Finding, Review } from "../contract.ts";
-import { LevelText, Status, VerdictBadge, WAITS, levelWords, word } from "./verdict.tsx";
-
-/** A file of the newest main branch: the line can be at another place now. */
-const github = (repository: string, path: string): string =>
-  `https://github.com/${[...repository.split("/"), "blob", "HEAD", ...path.split("/")].map(encodeURIComponent).join("/")}`;
+import { github, history } from "./github.ts";
+import { LevelText, OUTDATED, Status, VerdictBadge, WAITS, levelWords, word } from "./verdict.tsx";
 
 function Part({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
@@ -70,7 +67,7 @@ export function Report({
         below={
           <InertiaLink
             capabilities={capabilities}
-            to="/reports"
+            to="/package"
             search={{ repository, package: folder }}
             className="text-kumo-subtle hover:underline"
           >
@@ -85,6 +82,19 @@ export function Report({
         {verdict === "right" && (
           <Part title="How important it is">
             <LevelText level={report.level} /> · {levelWords(report.level)[1]}
+          </Part>
+        )}
+        {report.outdated && (
+          <Part title="It is maybe corrected">
+            {OUTDATED[1]} The next look says if the change touches this report, and then a review closes it or keeps it.{" "}
+            <a
+              href={history(repository, path)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-kumo-link underline"
+            >
+              The changes of the file
+            </a>
           </Part>
         )}
         {waits != null && (

@@ -1,0 +1,151 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, repository, package, rule, file, code, fact, state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS \"waits: Waits\",\n                  state = 'right' AND EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package\n                        AND suspected_by IS NULL AND changed_at > reviewed_at) AS \"outdated!\" FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package) <> $13\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n               AND ($3::TEXT IS NULL OR package = $3)\n               AND ($4::TEXT IS NULL OR rule = $4)\n               AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)\n               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $13 OR $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END\n               AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))\n               AND ($14::BOOLEAN IS NULL OR (state = 'right' AND EXISTS (\n                       SELECT FROM checks\n                         WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package\n                           AND suspected_by IS NULL AND changed_at > reviewed_at)) = $14)\n               AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)\n             WINDOW of_package AS (PARTITION BY repository, package)\n             ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,\n               count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,\n               count(*) FILTER (WHERE state = 'right') OVER of_package DESC, package, state <> 'right',\n               array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id\n             LIMIT $7 OFFSET $8",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "repository",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "repository"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "package",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "package"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "rule"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "code"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "fact",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "fact"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "verdict: Verdict",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "level: Level",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "waits: Waits",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "outdated!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Int8Array",
+        "TextArray",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "0e46a5d6b393f56c5f80c2e6bbb7e8650f12ae5c08e0d9b9763334e5f98fb614"
+}

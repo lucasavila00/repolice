@@ -24,4 +24,6 @@ Date: 2027-01-02. Status: accepted.
 
 - A check can have two review tasks in the queue: a look finds more places while the first review waits. `take` gives the two to the same AI. When an AI already has the first one, another AI can get the new one.
 - A new stage has the same signs in the grid: it waits, or an AI does it now.
-- The list of the reports, and the numbers of "What to correct now", count reports: they are about the result, and not about the work that is left.
+- After the decision, the work is for the repository and not for repolice ([ADR 3](3-repolice-ends-at-a-checked-report.md)). The page shows it as checks too, so that its number compares with the others, but a check is not its unit of work: the repository chooses how to report and correct it.
+- A report can be right and maybe corrected: its code or its rule changed after the last review, and no look read it yet. The pages say so. Only the next look and its review close it.
+- The list of the reports, the numbers of "What to correct now" and the details that a button shows count reports: they are about the result, and not about the work that is left.

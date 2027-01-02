@@ -107,6 +107,8 @@ pub struct Find {
     /// Only the checked reports of this level.
     pub level: Option<LevelFind>,
     pub waits: Option<Waits>,
+    /// With true: only the reports that can be corrected already. With false: only the others.
+    pub outdated: Option<bool>,
     /// Only the archived reports, with each verdict: repolice does not look at their package with their rule now. With none or false,
     /// only the others.
     pub archived: Option<bool>,
@@ -135,6 +137,8 @@ pub struct Sum {
     pub waits: Option<Waits>,
     /// If repolice does not look at the package with the rule now.
     pub archived: bool,
+    /// If they can be corrected already: they are right, the code or the rule changed after their last review, and no look read it yet.
+    pub outdated: bool,
     #[ts(type = "number")]
     pub count: i64,
 }
@@ -155,6 +159,8 @@ pub struct ReportRow {
     pub level: Option<Level>,
     /// With none, it is in no open task.
     pub waits: Option<Waits>,
+    /// If it can be corrected already: it is right, the code or the rule changed after its last review, and no look read it yet.
+    pub outdated: bool,
 }
 
 /// One part of the list, and the sums of all the reports that have the text of the search.
@@ -234,14 +240,18 @@ pub async fn sums(
                   ($4::TEXT[])[array_position($3::BIGINT[], id)] AS "waits: Waits",
                   NOT EXISTS (
                     SELECT FROM checks
-                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package) AS "archived!", count(*) AS "count!"
+                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package) AS "archived!",
+                  state = 'right' AND EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package
+                        AND suspected_by IS NULL AND changed_at > reviewed_at) AS "outdated!", count(*) AS "count!"
              FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
                AND ($5 OR EXISTS (
                     SELECT FROM checks
                       WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package))
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
-             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8"#,
+             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9"#,
         filled(repository),
         filled(text),
         &reports,
@@ -261,7 +271,11 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
     let rows = sqlx::query_as!(
         ReportRow,
         r#"SELECT id, repository, package, rule, file, code, fact, state AS "verdict: Verdict", level AS "level: Level",
-                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS "waits: Waits" FROM reports
+                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS "waits: Waits",
+                  state = 'right' AND EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package
+                        AND suspected_by IS NULL AND changed_at > reviewed_at) AS "outdated!" FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
                AND EXISTS (
                     SELECT FROM checks
@@ -272,6 +286,10 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
                AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)
                AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $13 OR $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END
                AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))
+               AND ($14::BOOLEAN IS NULL OR (state = 'right' AND EXISTS (
+                       SELECT FROM checks
+                         WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package
+                           AND suspected_by IS NULL AND changed_at > reviewed_at)) = $14)
                AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)
              WINDOW of_package AS (PARTITION BY repository, package)
              ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,
@@ -292,6 +310,7 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
         &reports,
         &steps as &[&str],
         find.archived.unwrap_or_default(),
+        find.outdated,
     )
     .fetch_all(database)
     .await?;
@@ -306,7 +325,11 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
                   found_at, reviewed_at,
                   NOT EXISTS (
                     SELECT FROM checks
-                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package) AS "archived!" FROM reports WHERE id = $1"#,
+                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package) AS "archived!",
+                  state = 'right' AND EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rule = reports.rule AND checks.package = reports.package
+                        AND suspected_by IS NULL AND changed_at > reviewed_at) AS "outdated!" FROM reports WHERE id = $1"#,
         id,
     )
     .fetch_optional(database)
@@ -332,6 +355,7 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
             verdict: found.verdict,
             level: found.level,
             waits,
+            outdated: found.outdated,
         },
         sentence: found.sentence,
         why: found.why,

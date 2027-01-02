@@ -441,6 +441,95 @@ pub async fn all(database: &PgPool, repository: &str) -> Result<Vec<CheckOf>, Fa
     Ok(rows(db, repository).await?.into_iter().map(of).collect())
 }
 
+/// Why a check waits for a look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Because {
+    /// It had no look.
+    New,
+    /// The text of the rule changed after the last look.
+    Rule,
+    /// The package changed after the last look.
+    Code,
+    /// The looks were only about changes, and the package did not change for some time. So it has a look at all of it.
+    Full,
+}
+
+/// The last `suspect` look of a check.
+#[derive(Debug, Serialize, TS)]
+pub struct LastLook {
+    #[ts(type = "string")]
+    pub at: DateTime<Utc>,
+    /// The commit that it read.
+    pub commit: String,
+    pub model: Option<String>,
+    /// How near the package is to the goal of the rule, and the weakest thing in it.
+    pub opinion: String,
+}
+
+/// What repolice knows of a check, for the page of its package.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageLook {
+    pub check: CheckOf,
+    pub last: Option<LastLook>,
+    /// With none, it waits for no look, and no AI does one.
+    pub because: Option<Because>,
+    /// When the package or the rule changed.
+    #[ts(type = "string")]
+    pub changed_at: DateTime<Utc>,
+}
+
+/// The checks of one package.
+pub async fn of_package(
+    database: &PgPool,
+    repository: &str,
+    package: &str,
+) -> Result<Vec<PackageLook>, Failure> {
+    let checks = all(database, repository).await?;
+    let db = &mut *database.acquire().await?;
+    let rows = rows(db, repository).await?;
+    let part = json!({ "package": package });
+    let before = job_queue::completed(db, repository, &[Kind::Suspect.name()], &part).await?;
+    let mut looks = vec![];
+    for check in checks.into_iter().filter(|check| check.package == package) {
+        let is_same = |of: &Check| of.rule == check.rule && of.package == check.package;
+        let Some(row) = rows.iter().find(|row| is_same(&row.check)) else { continue };
+        let mut last = None;
+        for job in before.iter().rev() {
+            let task = Task::of(job)?;
+            // An old look has another form.
+            let answer = job.result.clone().map(serde_json::from_value).and_then(Result::ok);
+            let (Some(at), Some(Answer::Found(found))) = (job.finished_at, answer) else {
+                continue;
+            };
+            if is_same(&task.check) {
+                last = Some((at, task, found.opinion));
+                break;
+            }
+        }
+        let because = match &last {
+            _ if check.look == Step::Done => None,
+            None => Some(Because::New),
+            Some((_, task, _)) if task.check.rule_hash != row.check.rule_hash => {
+                Some(Because::Rule)
+            }
+            Some((_, task, _)) if task.check.package_hash != row.check.package_hash => {
+                Some(Because::Code)
+            }
+            Some(_) => Some(Because::Full),
+        };
+        let last = last.map(|(at, task, opinion)| LastLook {
+            at,
+            commit: task.commit,
+            model: task.model,
+            opinion,
+        });
+        looks.push(PackageLook { check, last, because, changed_at: row.changed_at });
+    }
+    Ok(looks)
+}
+
 /// A task that an AI has now.
 pub struct Taken {
     /// The number of its job.

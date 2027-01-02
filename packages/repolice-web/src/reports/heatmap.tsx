@@ -1,4 +1,4 @@
-// Where the open reports are: a row for each sentence of a rule, a column for each package. Each
+// Where the reports to correct are: a row for each sentence of a rule, a column for each package. Each
 // cell and each package links to its reports.
 import type { Capabilities } from "@beff/diy";
 import { ChartPalette } from "@cloudflare/kumo";
@@ -8,7 +8,7 @@ import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Sum } from "../contract.ts";
 import { CELL, Grid, LINK, Row } from "./grid.tsx";
-import { counts, groups, open, packageKey, sentenceKey } from "./verdict.tsx";
+import { counts, groups, packageKey, sentenceKey, total } from "./verdict.tsx";
 
 /** The colour of a cell and of its number. More reports are further from the colour of the page, in the two modes. */
 function shade(
@@ -22,8 +22,8 @@ function shade(
   return { backgroundColor: steps[step] ?? "", color: isLightCell ? "#0b0b0b" : "#ffffff" };
 }
 
-const openOf = (sums: readonly Sum[]): number => open(counts(sums));
-const byOpen = (a: readonly Sum[], b: readonly Sum[]): number => openOf(b) - openOf(a);
+const countOf = (sums: readonly Sum[]): number => total(counts(sums));
+const byCount = (a: readonly Sum[], b: readonly Sum[]): number => countOf(b) - countOf(a);
 
 export function Heatmap({
   capabilities,
@@ -31,23 +31,23 @@ export function Heatmap({
   isDark,
 }: {
   readonly capabilities: Capabilities<AppInertia>;
+  /** The reports that are right. */
   readonly sums: readonly Sum[];
   readonly isDark: boolean;
 }) {
-  const opens = sums.filter(({ verdict }) => verdict === "right" || verdict === "initial");
-  const packages = groups(opens, packageKey)
-    .toSorted(byOpen)
+  const packages = groups(sums, packageKey)
+    .toSorted(byCount)
     .flatMap((group) => group.slice(0, 1));
-  const rules = groups(opens, ({ rule }) => rule)
-    .toSorted(byOpen)
+  const rules = groups(sums, ({ rule }) => rule)
+    .toSorted(byCount)
     .map((group) => ({
       rule: group[0]?.rule ?? "",
-      sentences: groups(group, sentenceKey).toSorted(byOpen),
+      sentences: groups(group, sentenceKey).toSorted(byCount),
     }));
   const cells = new Map(
-    groups(opens, (sum) => `${sentenceKey(sum)} ${packageKey(sum)}`).map((group) => [
+    groups(sums, (sum) => `${sentenceKey(sum)} ${packageKey(sum)}`).map((group) => [
       group.map((sum) => `${sentenceKey(sum)} ${packageKey(sum)}`)[0],
-      openOf(group),
+      countOf(group),
     ]),
   );
   const most = Math.max(1, ...cells.values());
@@ -83,8 +83,9 @@ export function Heatmap({
                         package: column.package,
                         rule: of.rule,
                         sentence: of.sentence,
+                        verdict: "right",
                       }}
-                      title={`${String(count)} open in ${column.package}: ${of.sentence}`}
+                      title={`${String(count)} to correct in ${column.package}: ${of.sentence}`}
                       className={LINK}
                       style={shade(count, most, isDark)}
                     >

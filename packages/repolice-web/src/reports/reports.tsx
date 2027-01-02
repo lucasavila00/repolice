@@ -11,6 +11,7 @@ import {
   type Counts,
   LEVEL_FINDS,
   LevelText,
+  OUTDATED,
   STEPS,
   Status,
   VERDICTS,
@@ -35,6 +36,7 @@ function fits(sum: Sum, find: Find, but?: "package" | "rule" | "level" | "waits"
   const of = { ...sum, level };
   return (
     sum.archived === (find.archived ?? false) &&
+    (find.outdated == null || sum.outdated === find.outdated) &&
     (["package", "rule", "sentence", "level", "waits"] as const).every(
       (name) => name === but || !isSet(find[name]) || find[name] === of[name],
     )
@@ -136,6 +138,18 @@ function Filters({
       <Button type="submit" variant="primary">
         Search
       </Button>
+      {find.outdated != null && (
+        <div className="flex w-full flex-wrap items-center gap-2 upto640:col-span-2">
+          <span>
+            {find.outdated
+              ? `Only: ${OUTDATED[0].toLowerCase()}. ${OUTDATED[1]}`
+              : "Without those that are maybe corrected."}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => show({ outdated: null })}>
+            Show all
+          </Button>
+        </div>
+      )}
       {isSet(find.sentence) && (
         <div className="flex w-full flex-wrap items-center gap-2 upto640:col-span-2">
           <span>
@@ -250,7 +264,14 @@ export function Reports({
           {[...Map.groupBy(list.rows, (row) => row.package)].map(([key, rows]) => (
             <LayerCard key={key} className="overflow-hidden">
               <h2 className="m-0 flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-3 text-[14px] leading-5">
-                <span className="font-semibold wrap-anywhere">{key}</span>
+                <InertiaLink
+                  capabilities={capabilities}
+                  to="/package"
+                  search={{ repository: rows[0]?.repository ?? "", package: key }}
+                  className="font-semibold wrap-anywhere text-kumo-default hover:underline"
+                >
+                  {key}
+                </InertiaLink>
                 <span className="text-[13px] font-normal text-kumo-subtle">
                   {sumText(counts(sums.filter((sum) => sum.package === key)))}
                 </span>

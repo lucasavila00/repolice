@@ -1,4 +1,4 @@
-// The overview of a repository: what to correct, where the work is, where the reports are, and how many were right.
+// The overview of a repository: what to correct, where the work is, and how many reports were right.
 import type { Capabilities } from "@beff/diy";
 import { Empty } from "@cloudflare/kumo";
 import { InertiaLink } from "aula-inertia/react";
@@ -8,27 +8,17 @@ import { ago, moment, thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import type { CheckOf, LastPush, Of, Sum } from "../contract.ts";
 import { Breakdown, Legend } from "./breakdown.tsx";
-import { Heatmap } from "./heatmap.tsx";
+import { commit } from "./github.ts";
 import { Group, NOT_ON_A_PHONE, Part, TILE } from "./part.tsx";
 import { Remaining } from "./remaining.tsx";
-import {
-  LEVEL_FINDS,
-  counts,
-  groups,
-  levelOf,
-  levelWords,
-  open,
-  rightPercent,
-  sentenceKey,
-  total,
-} from "./verdict.tsx";
+import { LEVEL_FINDS, counts, groups, levelOf, levelWords, rightPercent, sentenceKey, total } from "./verdict.tsx";
 
 /** When the last push was, and its commit. */
 export function Pushed({ repository, last }: { readonly repository: string; readonly last: LastPush }) {
   return (
     <span>
       Last push: <strong>{ago(last.at, last.now)}</strong> ({moment(last.at)}), commit{" "}
-      <a className="font-mono text-kumo-link underline" href={`https://github.com/${repository}/commit/${last.commit}`}>
+      <a className="font-mono text-kumo-link underline" href={commit(repository, last.commit)}>
         {last.commit.slice(0, 7)}
       </a>
     </span>
@@ -52,7 +42,15 @@ export function Overview({
   const all = counts(sums);
   const percent = rightPercent(all);
   const count = (is: (sum: Sum) => boolean): number => total(counts(sums.filter(is)));
-  const work = <Remaining capabilities={capabilities} repository={of.repository ?? ""} checks={checks} sums={sums} />;
+  const work = (
+    <Remaining
+      capabilities={capabilities}
+      repository={of.repository ?? ""}
+      checks={checks}
+      sums={sums}
+      isDark={isDark}
+    />
+  );
   if (sums.length === 0) {
     return (
       <>
@@ -83,13 +81,6 @@ export function Overview({
         })}
       </Group>
       {work}
-      <Part title="Where the open reports are">
-        {open(all) === 0 ? (
-          <span>No report is open.</span>
-        ) : (
-          <Heatmap capabilities={capabilities} sums={sums} isDark={isDark} />
-        )}
-      </Part>
       <Part title="How good each rule is">
         {percent != null && (
           <span>

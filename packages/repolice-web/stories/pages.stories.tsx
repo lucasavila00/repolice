@@ -3,7 +3,20 @@ import { userEvent, within } from "storybook/test";
 
 import type { Finding } from "../src/contract.ts";
 import { pages } from "../src/pages.tsx";
-import { BOARD, MANY, REPORTS, REPOSITORIES, SHOP, calls, checks, disagreed, list, sums, unreviewed } from "./data.ts";
+import {
+  BOARD,
+  MANY,
+  REPORTS,
+  REPOSITORIES,
+  SHOP,
+  calls,
+  checks,
+  disagreed,
+  list,
+  looks,
+  sums,
+  unreviewed,
+} from "./data.ts";
 import { PageStory } from "./page-story.tsx";
 
 const meta = { title: "Pages" } satisfies Meta;
@@ -72,6 +85,21 @@ export const OverviewEmpty: Story = {
     <PageStory page={pages.Overview} props={{ ...shared, checks: checks(0.4, REPORTS), lastPush, sums: [], of }} />
   ),
 };
+const RUNTIME = "crates/aula-runtime";
+export const Package: Story = {
+  render: () => (
+    <PageStory
+      page={pages.Package}
+      props={{
+        ...shared,
+        now: "2027-01-01T15:00:00Z",
+        looks: looks(RUNTIME),
+        sums: sums(MANY.filter((report) => report.package === RUNTIME)),
+        of: { ...of, package: RUNTIME },
+      }}
+    />
+  ),
+};
 export const Reports: Story = {
   render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list(REPORTS, open), find: of }} />,
 };
@@ -114,6 +142,7 @@ const ARCHIVED = REPORTS.slice(0, 5).map((one) => ({
   ...one,
   archived: true,
   waits: null,
+  outdated: false,
   verdict: "closed" as const,
   level: null,
 }));
