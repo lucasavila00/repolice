@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS \"sentence!\",\n                  state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS \"waits: Waits\", count(*) AS \"count!\"\n             FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n             GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 3, 4, 5, 6, 7",
+  "query": "SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS \"sentence!\",\n                  state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS \"waits: Waits\",\n                  NOT EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS \"archived!\", count(*) AS \"count!\"\n             FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($5 OR EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package))\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8",
   "describe": {
     "columns": [
       {
@@ -72,6 +72,12 @@
       },
       {
         "ordinal": 7,
+        "name": "archived!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
         "name": "count!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -82,7 +88,8 @@
         "Text",
         "Text",
         "Int8Array",
-        "TextArray"
+        "TextArray",
+        "Bool"
       ]
     },
     "nullable": [
@@ -93,8 +100,9 @@
       false,
       true,
       null,
+      null,
       null
     ]
   },
-  "hash": "65cdb0f9284afe1329225a205f932c2009643367e866c1687ca542f5d4984e5f"
+  "hash": "2c8adfa0f637c288754b1db1d8407c2485d990d1f54d2d15bc689f78bea8bd72"
 }

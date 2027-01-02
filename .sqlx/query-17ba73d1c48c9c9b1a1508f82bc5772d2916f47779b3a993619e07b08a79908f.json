@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET is_new = false WHERE repository = $1 AND rule = $2 AND package = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "17ba73d1c48c9c9b1a1508f82bc5772d2916f47779b3a993619e07b08a79908f"
+}

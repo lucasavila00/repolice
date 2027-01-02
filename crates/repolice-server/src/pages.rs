@@ -274,7 +274,7 @@ async fn home(
             counts.iter().filter(|(state, _)| is_open(*state)).map(|(_, count)| count).sum();
         list.push(Repository { name, is_paused, need_look, open_tasks });
     }
-    let sums = reports::sums(&server.database, None, None).await?;
+    let sums = reports::sums(&server.database, None, None, false).await?;
     Ok(HomeProps { email: person.email, list, sums })
 }
 
@@ -315,7 +315,7 @@ async fn overview(
 ) -> Result<OverviewProps, Reply> {
     need(of.repository.as_ref())?;
     let (repositories, need_look) = looks(&server, of.repository.as_ref()).await?;
-    let sums = reports::sums(&server.database, of.repository.as_ref(), None).await?;
+    let sums = reports::sums(&server.database, of.repository.as_ref(), None, false).await?;
     let last_push = activity::last_push(&server.database, of.repository.as_ref()).await?;
     Ok(OverviewProps { email: person.email, repositories, need_look, last_push, sums, of })
 }

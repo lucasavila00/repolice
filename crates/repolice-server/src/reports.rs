@@ -107,6 +107,9 @@ pub struct Find {
     /// Only the checked reports of this level.
     pub level: Option<LevelFind>,
     pub waits: Option<Waits>,
+    /// Only the archived reports, with each verdict: repolice does not look at their package with their rule now. With none or false,
+    /// only the others.
+    pub archived: Option<bool>,
     pub text: Option<String>,
     /// The part of the list: the first one is 1.
     pub page: Option<i64>,
@@ -130,6 +133,8 @@ pub struct Sum {
     pub verdict: Verdict,
     pub level: Option<Level>,
     pub waits: Option<Waits>,
+    /// If repolice does not look at the package with the rule now.
+    pub archived: bool,
     #[ts(type = "number")]
     pub count: i64,
 }
@@ -180,6 +185,8 @@ pub struct Review {
 pub struct Finding {
     #[serde(flatten)]
     pub row: ReportRow,
+    /// If repolice does not look at its package with its rule now.
+    pub archived: bool,
     /// The sentence of the rule.
     pub sentence: String,
     /// What the last review says.
@@ -212,26 +219,34 @@ async fn waiting(
     Ok(all.into_iter().map(|(report, waits)| (report, waits.name())).unzip())
 }
 
-/// The sums of the reports that have `text`, of one repository or of all.
+/// The sums of the reports that have `text`, of one repository or of all. An archived one is only there `with_archived`.
 pub async fn sums(
     database: &PgPool,
     repository: Option<&String>,
     text: Option<&String>,
+    with_archived: bool,
 ) -> Result<Vec<Sum>, Failure> {
     let (reports, steps) = waiting(database, repository).await?;
     let sums = sqlx::query_as!(
         Sum,
         r#"SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS "sentence!",
                   state AS "verdict: Verdict", level AS "level: Level",
-                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS "waits: Waits", count(*) AS "count!"
+                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS "waits: Waits",
+                  NOT EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS "archived!", count(*) AS "count!"
              FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
+               AND ($5 OR EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package))
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
-             GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 3, 4, 5, 6, 7"#,
+             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8"#,
         filled(repository),
         filled(text),
         &reports,
         &steps as &[&str],
+        with_archived,
     )
     .fetch_all(database)
     .await?;
@@ -248,11 +263,14 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
         r#"SELECT id, repository, package, rule, file, code, fact, state AS "verdict: Verdict", level AS "level: Level",
                   ($12::TEXT[])[array_position($11::BIGINT[], id)] AS "waits: Waits" FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
+               AND EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) <> $13
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
                AND ($3::TEXT IS NULL OR package = $3)
                AND ($4::TEXT IS NULL OR rule = $4)
                AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)
-               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END
+               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $13 OR $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END
                AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))
                AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)
              WINDOW of_package AS (PARTITION BY repository, package)
@@ -273,10 +291,11 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
         find.waits as Option<Waits>,
         &reports,
         &steps as &[&str],
+        find.archived.unwrap_or_default(),
     )
     .fetch_all(database)
     .await?;
-    let sums = sums(database, find.repository.as_ref(), find.text.as_ref()).await?;
+    let sums = sums(database, find.repository.as_ref(), find.text.as_ref(), true).await?;
     Ok(List { sums, rows, page, page_size: PAGE })
 }
 
@@ -284,7 +303,10 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
 pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Failure> {
     let found = sqlx::query!(
         r#"SELECT id, repository, package, rule, file, code, sentence, fact, state AS "verdict: Verdict", level AS "level: Level", why,
-                  found_at, reviewed_at FROM reports WHERE id = $1"#,
+                  found_at, reviewed_at,
+                  NOT EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS "archived!" FROM reports WHERE id = $1"#,
         id,
     )
     .fetch_optional(database)
@@ -298,6 +320,7 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
         vec![]
     };
     Ok(Some(Finding {
+        archived: found.archived,
         row: ReportRow {
             id: found.id,
             repository: found.repository,

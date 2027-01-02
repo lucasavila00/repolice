@@ -102,6 +102,26 @@ export const ReportsOfOneSentence: Story = {
     );
   },
 };
+/** `repolice.json` excludes their packages. */
+const ARCHIVED = REPORTS.slice(0, 5).map((one) => ({
+  ...one,
+  archived: true,
+  waits: null,
+  verdict: "closed" as const,
+  level: null,
+}));
+export const ReportsArchived: Story = {
+  render: () => (
+    <PageStory
+      page={pages.Reports}
+      props={{
+        ...shared,
+        list: { ...list(ARCHIVED, ["closed"]), sums: sums([...REPORTS.slice(5), ...ARCHIVED]) },
+        find: { ...of, archived: true },
+      }}
+    />
+  ),
+};
 export const ReportsEmpty: Story = {
   render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list([], open), find: of }} />,
 };

@@ -13,7 +13,7 @@ Date: 2027-01-01. Status: accepted.
 - **The code changed**, for example with a correction. This needs no other text. Each change of a package needs a new look. The look closes nothing. It says which checked reports can be different now: those that the change touches, or those that a look at the full package did not find again. A review looks at these again, and closes those that are not true now.
 - **The repository has a judgement of the report.** This is how to close a report and not correct it. A judgement is a text that says why the code is right as it is. It is in the file `repolice-judgements.md` of the package, so it is a change of the package too. The review reads it, and closes the report when the judgement is good.
 
-**There is one exception: the package or the rule is not in the repository now.** No investigation can look at such a report again, so the next `repolice push` closes it, and its reason says so.
+**There is one exception: the package or the rule is not in the repository now, or `repolice.json` excludes the package.** No investigation can look at such a report again, so the next `repolice push` closes it, ends all its tasks, and the pages do not show it. When the package comes back, it has a new full look.
 
 **The repository that uses repolice has two things in its git: its rules and its judgements.** The reports are in the database of repolice.
 

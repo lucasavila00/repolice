@@ -383,7 +383,7 @@ impl Tools {
                     "With no `package`, there are no parts: leave out `page`.".to_owned(),
                 );
             }
-            let sums = reports::sums(&self.database, Some(&repository), None).await?;
+            let sums = reports::sums(&self.database, Some(&repository), None, false).await?;
             return Ok(Said::new(Ending::Ok, checked::overview(&repository, &sums)));
         };
         let (open, waiting) = checks::checked(&self.database, &repository, Some(&package)).await?;
@@ -441,26 +441,35 @@ fn folder(ticket: &str) -> String {
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
     let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports, .. } = task;
-    let Check { rule, package, .. } = check;
+    let (rules, packages) = (check.all_rules(), check.all_packages());
+    let files: Vec<_> = rules.iter().map(|rule| format!("repolice/rules/{rule}.md")).collect();
     let mut text = format!(
-        "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
-         Rule: repolice/rules/{rule}.md\nPackage: {package}\n\n"
+        "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\nRule: {}\nPackage: {}\n\n",
+        files.join(", "),
+        packages.join(", "),
     );
+    if rules.len() > 1 || packages.len() > 1 {
+        text += include_str!("../prompts/group.md");
+        text += "\n";
+    }
     text += &format!(include_str!("../prompts/files.md"), commit = commit, folder = folder(ticket));
     if kind.is_look() {
         if let Some(base) = base {
-            let place = |report: &Report| json!({ "number": report.id, "file": report.file, "code": report.code, "rule": report.sentence });
+            let place = |report: &Report| json!({ "number": report.id, "package": report.package, "file": report.file, "code": report.code, "rule": report.sentence });
             let known =
                 serde_json::to_string_pretty(&reports.iter().map(place).collect::<Vec<_>>())?;
             text += &format!(
-                "Before: {base}\nDifference: git diff {base} {commit} -- {package}\nOpen reports:\n{known}\n\n{}",
+                "Before: {base}\nDifference: git diff {base} {commit} -- {}\nOpen reports:\n{known}\n\n{}",
+                packages.join(" "),
                 include_str!("../prompts/difference.md"),
             );
         }
         return Ok(format!("{text}\n{}", include_str!("../prompts/suspect.md")));
     }
     let reports = serde_json::to_string_pretty(reports)?;
-    text += &format!("Judgements: {package}/repolice-judgements.md\nReports:\n{reports}\n");
+    let judgements: Vec<_> =
+        packages.iter().map(|package| format!("{package}/repolice-judgements.md")).collect();
+    text += &format!("Judgements: {}\nReports:\n{reports}\n", judgements.join(", "));
     if *kind == Kind::Decide {
         let before = serde_json::to_string_pretty(before)?;
         text += &format!("The two reviews:\n{before}\n\n{}", include_str!("../prompts/decide.md"));

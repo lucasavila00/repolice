@@ -132,7 +132,12 @@ verdict?: Verdict | null | undefined,
 /**
  * Only the checked reports of this level.
  */
-level?: LevelFind | null | undefined, waits?: Waits | null | undefined, text?: string | null | undefined, 
+level?: LevelFind | null | undefined, waits?: Waits | null | undefined, 
+/**
+ * Only the archived reports, with each verdict: repolice does not look at their package with their rule now. With none or false,
+ * only the others.
+ */
+archived?: boolean | null | undefined, text?: string | null | undefined, 
 /**
  * The part of the list: the first one is 1.
  */
@@ -142,6 +147,10 @@ page?: number | null | undefined, };
  * A report with all that repolice knows.
  */
 export type Finding = { 
+/**
+ * If repolice does not look at its package with its rule now.
+ */
+archived: boolean, 
 /**
  * The sentence of the rule.
  */
@@ -423,7 +432,11 @@ export type Sum = { repository: string, package: string, rule: string,
 /**
  * The first sentence of the place in the rule: the models quote more or less of the text after it.
  */
-sentence: string, verdict: Verdict, level: Level | null | undefined, waits: Waits | null | undefined, count: number, };
+sentence: string, verdict: Verdict, level: Level | null | undefined, waits: Waits | null | undefined, 
+/**
+ * If repolice does not look at the package with the rule now.
+ */
+archived: boolean, count: number, };
 
 /**
  * What the last review says of a report.

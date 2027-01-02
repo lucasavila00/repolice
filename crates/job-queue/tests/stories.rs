@@ -118,8 +118,15 @@ async fn a_group_can_stop_and_a_waiting_job_can_go(pool: PgPool) {
     let open = open(db, "q", &["mail"]).await.unwrap();
     assert_eq!(open.iter().map(|job| &job.data["of"]).collect::<Vec<_>>(), ["a", "b"]);
     let ids: Vec<_> = all(&pool).await.iter().map(|job| job.id).collect();
-    // The job that a worker has stays.
-    assert_eq!(remove(db, &ids).await.unwrap(), 1);
+    // The worker that has a job finds it no more.
+    let token =
+        sqlx::query_scalar::<_, String>("SELECT lock_token FROM jobs WHERE lock_token IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queue_of(db, &token).await.unwrap().as_deref(), Some("q"));
+    assert_eq!(remove(db, &ids).await.unwrap(), 2);
+    assert!(!complete(db, &token, &json!(1)).await.unwrap());
     assert_eq!(add(db, "q", &[job("mail", "b", 0)]).await.unwrap(), 1);
 }
 
