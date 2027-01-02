@@ -99,6 +99,7 @@ The server needs four lists of models: `HINT_MODELS`, `SUSPECT_MODELS`, `REVIEW_
 | [`crates/repolice-core`](crates/repolice-core/README.md) | The words that the other crates share |
 | [`crates/repolice-git`](crates/repolice-git/README.md) | The checks of a checkout: git, the workspaces and the files |
 | [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice` |
+| [`packages/repolice-cli`](packages/repolice-cli/README.md) | The command `pnpm repolice`, which builds this program and runs it |
 | [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the data of the pages |
 | [`crates/repolice-worker`](crates/repolice-worker/README.md) | The harness of `repolice work`: a model with a shell of its own does tasks. It is one more AI for the server |
 | [`packages/repolice-web`](packages/repolice-web/README.md) | The pages, with React |
@@ -117,7 +118,6 @@ docker compose up --detach --wait postgres
 DATABASE_URL=postgres://repolice:dev@localhost:55432/repolice cargo test --workspace --locked
 cargo rdme --check    # in the folder of each crate
 
-cd packages/repolice-web
 pnpm install
 pnpm run check
 ```

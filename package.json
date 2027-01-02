@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "prepare": "[ ! -f .githooks/install ] || sh .githooks/install",
+    "repolice": "repolice",
+    "check": "pnpm -r check"
+  },
+  "devDependencies": {
+    "@beff/repolice-cli": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24.4"
+  },
+  "packageManager": "pnpm@10.34.9"
+}

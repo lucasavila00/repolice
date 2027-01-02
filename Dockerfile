@@ -1,11 +1,12 @@
 # The image of repolice-server.
 FROM node:24-slim AS web
 RUN npm install --global pnpm@10.34.9
-WORKDIR /repolice/packages/repolice-web
-COPY packages/repolice-web/package.json packages/repolice-web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY packages/repolice-web ./
-RUN pnpm build
+WORKDIR /repolice
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/repolice-web/package.json packages/repolice-web/
+RUN pnpm install --frozen-lockfile --filter repolice-web
+COPY packages/repolice-web packages/repolice-web
+RUN pnpm --filter repolice-web build
 
 FROM rust:1.100.1-slim-bookworm AS build
 # The toolchain of the image, and not a new download of rust-toolchain.toml.

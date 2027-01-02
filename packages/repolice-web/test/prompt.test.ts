@@ -25,6 +25,6 @@ test("a value with a wrong form has a reason", () => {
 
 // pnpm 10 forgets this line, and then an install on a clean computer fails.
 test("the lockfile has the folder of each package of aula", () => {
-  const lock = readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8");
+  const lock = readFileSync(new URL("../../../pnpm-lock.yaml", import.meta.url), "utf8");
   for (const name of ["aula-inertia", "aula-ui"]) expect(lock).toContain(`path: /packages/${name}, tarball:`);
 });
