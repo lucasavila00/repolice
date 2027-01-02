@@ -2011,6 +2011,7 @@ dependencies = [
 name = "repolice-cli"
 version = "0.1.0"
 dependencies = [
+ "repolice-core",
  "repolice-git",
  "serde_json",
  "tempfile",

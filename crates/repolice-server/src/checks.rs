@@ -33,7 +33,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use job_queue::view::{Filter, State, jobs};
 use job_queue::{Job, NewJob};
-use repolice_core::{Check, Checks};
+use repolice_core::{Check, Checks, Push};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -47,8 +47,6 @@ const LOCK: Duration = Duration::from_secs(2 * 3600);
 /// A model that failed a check this number of times does not get it again before its code changes. If not, one check that it cannot
 /// do holds it forever.
 const MOST_FAILURES: usize = 3;
-/// A package is quiet when it did not change for this time.
-const QUIET_HOURS: i32 = 3;
 const SAVED: &str = "Saved.";
 const OLD_LOOK: &str = "Saved. But the rule or the package changed while you did the task, or its full check is due now. So your places are saved, and the new code still needs a look.";
 const OLD_REVIEW: &str = "Saved. But a newer review has the same reports and reads newer code, so only its verdicts count.";
@@ -385,14 +383,14 @@ pub struct Taken {
 }
 
 /// Saves the checks of a commit, which are all those of the repository: the number of those that need a new look. They are new, or a
-/// hash changed, or the package is quiet and only its changes had a look.
+/// hash changed, or the package is quiet and only its changes had a look. It is quiet when it did not change for `full_after_hours`.
 ///
 /// The checks of a rule or a package that is not there now go away. So do their reviews that wait, and their open reports close: no
 /// task can look at them again.
 pub async fn push(
     database: &PgPool,
     repository: &str,
-    Checks { commit, checks }: &Checks,
+    Push { full_after_hours, checks: Checks { commit, checks } }: &Push,
 ) -> Result<u64, Failure> {
     // A repository with no rule or no package is a mistake, and no reason to close all its reports.
     if checks.is_empty() {
@@ -433,7 +431,7 @@ pub async fn push(
         "UPDATE checks SET suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = true
            WHERE repository = $1 AND had_difference AND changed_at <= now() - make_interval(hours => $2)",
         repository,
-        QUIET_HOURS,
+        i32::from(*full_after_hours),
     )
     .execute(&mut *change)
     .await?;

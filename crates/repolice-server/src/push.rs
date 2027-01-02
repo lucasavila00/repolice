@@ -8,7 +8,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use repolice_core::Checks;
+use repolice_core::Push;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -39,7 +39,7 @@ pub fn url(config: &Config, repository: String) -> Result<String, Failure> {
 pub async fn push(
     State(server): State<Arc<Server>>,
     Path(key): Path<String>,
-    sent: Result<Json<Checks>, JsonRejection>,
+    sent: Result<Json<Push>, JsonRejection>,
 ) -> Result<Response, Failure> {
     let key: Option<Key> =
         sealed::open_value(&server.config.token_signing_secret, Use::Push, "", &key);
@@ -51,8 +51,9 @@ pub async fn push(
     };
     let mut input = Map::from_iter([("repository".to_owned(), Value::from(&*repository))]);
     if let Ok(Json(sent)) = &sent {
-        input.insert("commit".to_owned(), (&*sent.commit).into());
-        input.insert("checks".to_owned(), sent.checks.len().into());
+        input.insert("commit".to_owned(), (&*sent.checks.commit).into());
+        input.insert("checks".to_owned(), sent.checks.checks.len().into());
+        input.insert("full_after_hours".to_owned(), sent.full_after_hours.into());
     }
     let call = Started::new(&server.database, "upload", None, &input).await;
     let (ending, status, said) = if expires_at <= now()? {
@@ -62,7 +63,7 @@ pub async fn push(
             Err(wrong) => (Ending::Invalid, wrong.status(), wrong.body_text()),
             Ok(Json(sent)) => match checks::push(&server.database, &repository, &sent).await {
                 Ok(need) => {
-                    let all = sent.checks.len();
+                    let all = sent.checks.checks.len();
                     let said = format!("{repository}: {need} of {all} checks need a new look.");
                     (Ending::Ok, StatusCode::OK, said)
                 }
