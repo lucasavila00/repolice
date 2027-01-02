@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use repolice_core::{Check, Checks};
+use repolice_core::{Check, Checks, Push};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
@@ -84,14 +84,25 @@ fn files(task: &Taken) -> Vec<&str> {
     task.reports.iter().map(|report| &*report.file).collect()
 }
 
-async fn push(
+/// A push that wants a full look when a package did not change for these hours.
+async fn push_after(
+    full_after_hours: u16,
     database: &PgPool,
     repository: &str,
     commit: &str,
     checks: &[Check],
 ) -> Result<u64, crate::answer::Failure> {
     let checks = Checks { commit: commit.to_owned(), checks: checks.to_vec() };
-    checks::push(database, repository, &checks).await
+    checks::push(database, repository, &Push { full_after_hours, checks }).await
+}
+
+async fn push(
+    database: &PgPool,
+    repository: &str,
+    commit: &str,
+    checks: &[Check],
+) -> Result<u64, crate::answer::Failure> {
+    push_after(3, database, repository, commit, checks).await
 }
 
 fn models() -> Models {
@@ -1262,6 +1273,8 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
     hours_pass().await;
     assert_eq!(pushed("c2").await, 0);
     looked(&database, vec![]).await;
+    // Four hours are not enough for a push that says 24.
+    assert_eq!(push_after(24, &database, SHOP, "c2", &[list("c2")]).await.unwrap(), 0);
     assert_eq!(pushed("c2").await, 1);
     assert_eq!(pushed("c2").await, 0);
 
@@ -1420,6 +1433,7 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
     let app = router(&Server::new(config, web_app(), database.clone()).unwrap());
     let checks =
         Checks { commit: "c1".to_owned(), checks: vec![check("no-panic", "crates/list", "1")] };
+    let checks = Push { full_after_hours: 24, checks };
     let send = async |path: &str| {
         let request = Request::post(path).header(header::CONTENT_TYPE, "application/json");
         let request = request.body(Body::from(serde_json::to_vec(&checks).unwrap())).unwrap();
@@ -1462,7 +1476,10 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
         "{rows:?}"
     );
     assert_eq!((rows[1].ending, &*rows[1].said), (Ending::Ok, added.1.trim()));
-    assert_eq!(rows[1].input, json!({ "repository": SHOP, "commit": "c1", "checks": 1 }));
+    assert_eq!(
+        rows[1].input,
+        json!({ "repository": SHOP, "commit": "c1", "checks": 1, "full_after_hours": 24 })
+    );
     assert!(!log_text(&database).await.contains(path.strip_prefix("/push/").unwrap()));
     let last =
         async |repository: &str| last_push(&database, Some(&repository.to_owned())).await.unwrap();

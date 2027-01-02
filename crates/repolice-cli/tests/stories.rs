@@ -120,13 +120,21 @@ fn server(answer: &'static str) -> (String, JoinHandle<String>) {
 #[test]
 fn push_sends_each_pair_of_a_commit_that_a_remote_has() {
     let repo = Repo::new();
-    let only_here = repo.refused(&["push", "http://127.0.0.1:1/push/key"]);
+    // The hours have no default.
+    for args in [
+        &["push", "http://127.0.0.1:1/push/key"][..],
+        &["push", "--full-after-hours", "HOURS", "http://127.0.0.1:1/push/key"],
+    ] {
+        assert!(repo.refused(args).contains("--full-after-hours <hours>"));
+    }
+    let only_here =
+        repo.refused(&["push", "--full-after-hours", "24", "http://127.0.0.1:1/push/key"]);
     assert_eq!(only_here, "The last commit is only on this computer. Push it with git first.\n");
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
 
     let (url, request) =
         server("HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n1 new");
-    assert_eq!(repo.ok(&["push", &url]), "1 new\n");
+    assert_eq!(repo.ok(&["push", "--full-after-hours", "24", &url]), "1 new\n");
     let request = request.join().unwrap();
     let (head, body) = request.split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("POST /push/key "), "{head}");
@@ -142,14 +150,18 @@ fn push_sends_each_pair_of_a_commit_that_a_remote_has() {
         "package_hash": hash("HEAD:crates/list"),
     });
     let sent: serde_json::Value = serde_json::from_str(body).unwrap();
-    assert_eq!(sent, serde_json::json!({ "commit": hash("HEAD"), "checks": [check] }));
+    assert_eq!(
+        sent,
+        serde_json::json!({ "full_after_hours": 24, "checks": { "commit": hash("HEAD"), "checks": [check] } })
+    );
 
     let (url, _) =
         server("HTTP/1.1 403 Forbidden\r\ncontent-length: 3\r\nconnection: close\r\n\r\nold");
-    assert_eq!(repo.refused(&["push", &url]), "old\n");
+    assert_eq!(repo.refused(&["push", "--full-after-hours", "24", &url]), "old\n");
 
     repo.write("crates/list/src/lib.rs", "");
-    let changed = repo.refused(&["push", "http://127.0.0.1:1/push/key"]);
+    let changed =
+        repo.refused(&["push", "--full-after-hours", "24", "http://127.0.0.1:1/push/key"]);
     assert!(changed.starts_with("The rules or the packages have changes."), "{changed}");
 }
 
@@ -167,17 +179,21 @@ fn the_packages_are_the_members_of_the_two_workspaces() {
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let (url, request) =
         server("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
-    repo.ok(&["push", &url]);
+    repo.ok(&["push", "--full-after-hours", "24", &url]);
     let request = request.join().unwrap();
     let sent: serde_json::Value =
         serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-    let packages: Vec<_> =
-        sent["checks"].as_array().unwrap().iter().map(|check| &check["package"]).collect();
+    let packages: Vec<_> = sent["checks"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| &check["package"])
+        .collect();
     assert_eq!(packages, ["crates/text", "packages/list"]);
 
     let config = |text: &str| {
         repo.write("repolice.json", text);
-        repo.refused(&["push", "http://127.0.0.1:1/push/key"])
+        repo.refused(&["push", "--full-after-hours", "24", "http://127.0.0.1:1/push/key"])
     };
     assert_eq!(
         config(r#"{ "workspaces": ["Cargo.toml"], "exclude": ["the-list"] }"#),

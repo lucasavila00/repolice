@@ -11,6 +11,7 @@ name = "repolice"
 path = "src/main.rs"
 
 [dependencies]
+repolice-core = { path = "../repolice-core" }
 repolice-git = { path = "../repolice-git" }
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 

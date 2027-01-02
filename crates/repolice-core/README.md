@@ -17,6 +17,7 @@ The words that the parts of repolice share: a rule, a package, and a check of on
 | --- | --- |
 | `Config` and `Workspace`: the file `repolice.json` | It says which workspace members the rules look at |
 | `Package` and `Pair` | A package is the path of a workspace member. A pair is one rule and one package |
-| `Check` and `Checks` | A pair with its hashes of git, and all those of a commit: what `repolice push` sends to the server |
+| `Check` and `Checks` | A pair with its hashes of git, and all those of a commit |
+| `Push` | What `repolice push` sends to the server: the checks, and when a full look is due |
 
 <!-- cargo-rdme end -->

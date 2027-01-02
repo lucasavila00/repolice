@@ -144,7 +144,7 @@ impl ServerHandler for Tools {
         Ok(ListToolsResult::with_all_items(vec![
             tool::<PushInput>(
                 "push",
-                "Gives the command that sends the checks of a repository: each rule and package. You run it in a checkout of the repository. A check whose rule or package changed needs a new look. A package that did not change for three hours needs one more look at all its code, after the look at its changes.",
+                "Gives the command that sends the checks of a repository: each rule and package. You run it in a checkout of the repository. A check whose rule or package changed needs a new look. The command needs a number of hours: a package that did not change for this time needs one more look at all its code, after the look at its changes.",
             ),
             tool::<TakeInput>(
                 "take",
@@ -272,7 +272,10 @@ impl Tools {
         };
         let text = format!(
             "In a checkout of https://github.com/{repository}, at the newest commit of its main branch, run this command in the \
-             next five minutes:\n\nrepolice push {}\n\nIf the program is not there, install it first: {INSTALL}",
+             next five minutes:\n\nrepolice push --full-after-hours HOURS {}\n\n\
+             Write a number for HOURS: a package that did not change for this time gets one more look at all its code, after the \
+             look at its changes. Each such look costs as much as a first one. The person says the number: with none, ask.\n\n\
+             If the program is not there, or is too old for this command, install it first: {INSTALL}",
             push::url(&self.config, repository.clone())?
         );
         let line = Some("It gave the command, whose URL works for five minutes.".to_owned());

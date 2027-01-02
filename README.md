@@ -4,7 +4,7 @@ repolice is a linter. Its rules are free-form text, so a model does the matching
 
 The rules are the goals of your repository, in files next to its code. You can put as many agents as you want on them.
 
-It checks the packages that changed, one rule and one package at a time. You write which models can do which step. One of them looks at each check, and other ones can give hints. The first look of a model is about the full package, and its next ones are about what changed. When a package did not change for three hours, the next `repolice push` asks for one more full look. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
+It checks the packages that changed, one rule and one package at a time. You write which models can do which step. One of them looks at each check, and other ones can give hints. The first look of a model is about the full package, and its next ones are about what changed. When a package did not change for some hours, the next `repolice push` asks for one more full look: you say how many hours, with `--full-after-hours`. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
 
 One server has many repositories. Each person who can sign in sees all of them.
 

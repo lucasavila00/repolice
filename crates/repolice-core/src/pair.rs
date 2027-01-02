@@ -41,7 +41,7 @@ pub struct Check {
     pub package_hash: String,
 }
 
-/// The checks of a commit, as `repolice push` sends them to the server.
+/// The checks of a commit.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checks {
@@ -49,4 +49,14 @@ pub struct Checks {
     pub commit: String,
     /// One for each pair.
     pub checks: Vec<Check>,
+}
+
+/// What `repolice push` sends to the server.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Push {
+    /// A package that did not change for these hours gets a look at all its code, when its last look was only about a change.
+    pub full_after_hours: u16,
+    /// All the checks of the commit.
+    pub checks: Checks,
 }
