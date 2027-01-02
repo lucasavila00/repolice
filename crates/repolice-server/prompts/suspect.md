@@ -23,9 +23,9 @@ repolice is a linter. Its rules are free-form text, which the repository writes,
 5. Now try to show that each place is wrong. Do these checks with commands, and not from memory:
    1. Read the whole function, the lines above it (such as `#[cfg(…)]`), and the code that calls it. Does another check stop the input before or after this line? Then drop the place.
    2. Read "These do not break the rule" again, line by line. Does one line fit the place? Then drop it.
-   3. Search the docs that a user reads, such as the reference of the API and the comment of a public function, and the decisions (ADR). Do they say that this happens? Then drop the place. Another comment in the code and the README of a package only say what the code does: they are no reason to drop it, except when the rule says so.
+   3. Does a line of the rule say that a text makes the code right, such as the reference of the API, a README or a decision (ADR)? Then search that text: when it says that this happens, drop the place. With no such line in the rule, a text is no reason to drop it.
    4. Is there something in your fact that you did not see in a file? Look at it now, or drop the place.
-   5. Say in one sentence what goes wrong because of this place: for a person who uses the product, or for the one who changes the code later. Drop the place when nothing goes wrong, or when only a text about the code is wrong. **Propose no correction.** You see one package, and the one who corrects it reads more. That you know no correction, that it is much work, or that no person sees a difference in the product, is no reason to drop the place.
+   5. Read your fact again: does it have each part that the sentence of the rule asks for? **Propose no correction.** You see one package, and the one who corrects it reads more. That you know no correction, that it is much work, that nothing goes wrong today, or that no person sees a difference in the product, is no reason to drop the place.
 
    When you cannot decide, drop the place.
 6. Give one place for each cause, and not for each line. Lines that have the same problem for the same reason, such as a list of constants, have one cause: give the clearest line, and name the others in its `fact`.
@@ -39,6 +39,6 @@ repolice is a linter. Its rules are free-form text, which the repository writes,
 - `places` has each place that breaks the rule. With none, it is `[]`.
 - `file` is a path from the folder of the package, for example `src/list.rs`.
 - `code` is the whole line of the file, and the `rule` of a place is the sentence of the rule.
-- `fact` is the fact that the sentence of the rule asks for, in one to three sentences. A list of copies can be longer. It says what goes wrong, and it proposes no correction.
+- `fact` is the fact that the sentence of the rule asks for, in one to three sentences. A list of copies can be longer. It proposes no correction.
 - Copy each quote and each `code` exactly, with its Markdown signs. Only white space does not count. Use JSON escapes: `\"` for `"` and `\\` for `\`.
 - When something is missing in the code, `code` is the line where it must be.
