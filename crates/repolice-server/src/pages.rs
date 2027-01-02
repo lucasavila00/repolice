@@ -129,7 +129,7 @@ components! {
         QueueProps { email: String, repositories: Vec<String>, need_look: usize, board: Board, look: Look, }
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
     "Overview":
-        /// `checks`: each rule and package, and where its look is. What its reports wait for is in `sums`.
+        /// `checks`: each rule and package, and where it is in each stage.
         OverviewProps { email: String, repositories: Vec<String>, checks: Vec<CheckOf>, last_push: Option<LastPush>, sums: Vec<Sum>, of: Of, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
     "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }

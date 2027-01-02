@@ -12,7 +12,7 @@ use tower::ServiceExt as _;
 
 use crate::activity::{Call, CallFind, Ending, Show, calls, last_push};
 use crate::checks::{
-    self, Answer, Found, Kind, Left, LookStep, Outcome, Place, Taken, checked, done, fail, left,
+    self, Answer, Found, Kind, Left, Outcome, Place, Step, Taken, checked, done, fail, left,
     release, repositories, take,
 };
 use crate::config::{Config, Origin};
@@ -204,7 +204,7 @@ async fn need(database: &PgPool) -> usize {
     let mut count = 0;
     for name in repositories(database).await.unwrap() {
         let all = checks::all(database, &name).await.unwrap();
-        count += all.iter().filter(|check| check.look != LookStep::Done).count();
+        count += all.iter().filter(|check| check.look != Step::Done).count();
     }
     count
 }
@@ -1444,7 +1444,41 @@ async fn the_overview_says_where_each_look_is(database: PgPool) {
     look(&database, ONE).await.unwrap();
     let steps: Vec<_> =
         checks::all(&database, SHOP).await.unwrap().iter().map(|of| of.look).collect();
-    assert_eq!(steps, [LookStep::Done, LookStep::Runs, LookStep::Waits]);
+    assert_eq!(steps, [Step::Done, Step::Runs, Step::Waits]);
+}
+
+#[sqlx::test]
+async fn the_overview_says_where_each_review_is(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    let steps = async || {
+        let [check] = &checks::all(&database, SHOP).await.unwrap()[..] else { panic!() };
+        [check.look, check.first, check.second, check.decision]
+    };
+    use Step::{Done, Runs, Waits};
+    looked(&database, vec![place("a.rs")]).await;
+    assert_eq!(steps().await, [Done, Waits, Done, Done]);
+    let first = next(&database, None).await.unwrap();
+    assert_eq!(steps().await, [Done, Runs, Done, Done]);
+    // The code changes during the review.
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    answer(&database, &first, Answer::Outcomes(vec![right()])).await.unwrap();
+    assert_eq!(steps().await, [Waits, Done, Waits, Done]);
+    let second = second(&database).await.unwrap();
+    answer(&database, &second, Answer::Outcomes(vec![wrong()])).await.unwrap();
+    assert_eq!(steps().await, [Waits, Done, Done, Waits]);
+}
+
+#[sqlx::test]
+async fn one_ai_gets_all_the_reviews_of_a_check(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    looked_at_change(&database, vec![place("b.rs")], &[]).await;
+    let tasks = take(&database, SHOP, &[Kind::Review], ONE, ANA).await.unwrap();
+    assert_eq!(tasks.iter().flat_map(files).collect::<Vec<_>>(), ["a.rs", "b.rs"]);
+    assert!(take(&database, SHOP, &[Kind::Review], FOUR, ANA).await.unwrap().is_empty());
 }
 
 #[sqlx::test]

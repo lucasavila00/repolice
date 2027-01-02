@@ -37,13 +37,16 @@ export const HomeEmpty: Story = {
 };
 export const Overview: Story = {
   render: () => (
-    <PageStory page={pages.Overview} props={{ ...shared, checks: checks(0.4), lastPush, sums: sums(REPORTS), of }} />
+    <PageStory
+      page={pages.Overview}
+      props={{ ...shared, checks: checks(0.4, REPORTS), lastPush, sums: sums(REPORTS), of }}
+    />
   ),
 };
 /** As many reports as a real repository has. */
 export const OverviewOfManyReports: Story = {
   render: () => (
-    <PageStory page={pages.Overview} props={{ ...shared, checks: checks(0.4), lastPush, sums: sums(MANY), of }} />
+    <PageStory page={pages.Overview} props={{ ...shared, checks: checks(0.4, MANY), lastPush, sums: sums(MANY), of }} />
   ),
 };
 /** The suspect tasks run, and no review did anything. */
@@ -51,7 +54,7 @@ export const OverviewWithNoReview: Story = {
   render: () => (
     <PageStory
       page={pages.Overview}
-      props={{ ...shared, checks: checks(0.4), lastPush, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }}
+      props={{ ...shared, checks: checks(0.4, REPORTS), lastPush, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }}
     />
   ),
 };
@@ -60,12 +63,14 @@ export const OverviewOfTheOnlyOne: Story = {
   render: () => (
     <PageStory
       page={pages.Overview}
-      props={{ email, repositories: [aula], checks: checks(0), lastPush, sums: sums(REPORTS), of }}
+      props={{ email, repositories: [aula], checks: checks(0, REPORTS), lastPush, sums: sums(REPORTS), of }}
     />
   ),
 };
 export const OverviewEmpty: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ ...shared, checks: checks(0.4), lastPush, sums: [], of }} />,
+  render: () => (
+    <PageStory page={pages.Overview} props={{ ...shared, checks: checks(0.4, REPORTS), lastPush, sums: [], of }} />
+  ),
 };
 export const Reports: Story = {
   render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list(REPORTS, open), find: of }} />,

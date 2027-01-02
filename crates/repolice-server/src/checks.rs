@@ -16,8 +16,8 @@
 //! `models.rs` says which model can do which one.
 //!
 //! **A batch** is only a way to take tasks. `repolice.json` names checks that belong together, and the table has the batch of each one.
-//! `take` gives the next task, and with it the tasks of the same kind that wait in its batch. Each one is a job of its own, with its own
-//! answer. The queue knows nothing of a batch.
+//! `take` gives the next task, and with it the tasks of the same kind that wait for the same check, and in its batch. Each one is a
+//! job of its own, with its own answer. The queue knows nothing of a batch.
 //!
 //! A look is about what changed in the package after the last look of the same model at other code, with the same text of the rule.
 //! With no such look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
@@ -391,39 +391,52 @@ pub async fn repositories(database: &PgPool) -> Result<Vec<String>, Failure> {
 /// How many checks of a repository wait for a `suspect` look. A look that an AI does now is a job, and is not in this number.
 pub async fn waiting_looks(database: &PgPool, repository: &str) -> Result<usize, Failure> {
     let all = all(database, repository).await?;
-    Ok(all.iter().filter(|check| check.look == LookStep::Waits).count())
+    Ok(all.iter().filter(|check| check.look == Step::Waits).count())
 }
 
-/// Where the `suspect` look of a check is. `runs`: an AI does it now.
+/// Where a check is in one stage of the work. `waits`: an AI must do it. `runs`: an AI does it now. `done`: nothing is left in this stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
-pub enum LookStep {
+pub enum Step {
     Waits,
     Runs,
     Done,
 }
 
-/// A rule and a package, for a page.
+/// A rule and a package, and where it is in each stage. It can be in more than one: a package changes while its reports wait for a review.
 #[derive(Serialize, TS)]
 pub struct CheckOf {
     pub rule: String,
     pub package: String,
-    pub look: LookStep,
+    pub look: Step,
+    pub first: Step,
+    pub second: Step,
+    pub decision: Step,
 }
 
 /// The checks of a repository, in the order of the rules and then of the packages.
 pub async fn all(database: &PgPool, repository: &str) -> Result<Vec<CheckOf>, Failure> {
     let db = &mut *database.acquire().await?;
-    let running = open(db, repository, &[Kind::Suspect.name()]).await?;
+    let tasks = open(db, repository, &EVERY).await?;
+    let looks: Vec<_> = open(db, repository, &[Kind::Suspect.name()]).await?;
     let of = |row: Row| {
-        let look = if row.waits(&running) {
-            LookStep::Waits
-        } else if row.suspected_by.is_none() {
-            LookStep::Runs
-        } else {
-            LookStep::Done
+        let here: Vec<_> =
+            tasks.iter().filter(|open| is_same_pair(&open.task.check, &row.check)).collect();
+        let step = |waits: Waits| {
+            let mut of_step = here.iter().filter(|open| open.waits() == Some(waits)).peekable();
+            match (of_step.peek().is_some(), of_step.any(|open| open.is_taken)) {
+                (false, _) => Step::Done,
+                (true, true) => Step::Runs,
+                (true, false) => Step::Waits,
+            }
         };
-        CheckOf { rule: row.check.rule, package: row.check.package, look }
+        let look = match (row.waits(&looks), row.suspected_by.is_none()) {
+            (true, _) => Step::Waits,
+            (false, true) => Step::Runs,
+            (false, false) => Step::Done,
+        };
+        let [first, second, decision] = [Waits::First, Waits::Second, Waits::Decision].map(step);
+        CheckOf { rule: row.check.rule, package: row.check.package, look, first, second, decision }
     };
     Ok(rows(db, repository).await?.into_iter().map(of).collect())
 }
@@ -562,6 +575,20 @@ struct Open {
     id: i64,
     kind: Kind,
     task: Task,
+    /// If an AI has it.
+    is_taken: bool,
+}
+
+impl Open {
+    /// What its reports wait for. A look has none.
+    fn waits(&self) -> Option<Waits> {
+        match self.kind {
+            Kind::Suspect | Kind::Hint => None,
+            Kind::Decide => Some(Waits::Decision),
+            Kind::Review if self.task.before.is_empty() => Some(Waits::First),
+            Kind::Review => Some(Waits::Second),
+        }
+    }
 }
 
 /// The tasks with these names that have no end.
@@ -571,8 +598,14 @@ async fn open(
     names: &[&str],
 ) -> Result<Vec<Open>, Failure> {
     let jobs = job_queue::open(db, repository, names).await?;
-    let open =
-        |job: &Job| Ok(Open { id: job.id, kind: Kind::of(&job.name)?, task: Task::of(job)? });
+    let open = |job: &Job| {
+        Ok(Open {
+            id: job.id,
+            kind: Kind::of(&job.name)?,
+            task: Task::of(job)?,
+            is_taken: job.lock_token.is_some(),
+        })
+    };
     jobs.iter().map(open).collect()
 }
 
@@ -595,14 +628,9 @@ async fn open_reviews(db: &mut PgConnection, repository: &str) -> Result<Vec<Ope
 /// The reports in the open `review` and `decide` tasks of a repository, and what each one waits for.
 pub async fn waiting(database: &PgPool, repository: &str) -> Result<Vec<(i64, Waits)>, Failure> {
     let open = open_reviews(&mut *database.acquire().await?, repository).await?;
-    let reports = open.into_iter().flat_map(|Open { kind, task, .. }| {
-        let waits = match kind {
-            Kind::Decide => Waits::Decision,
-            _ if task.before.is_empty() => Waits::First,
-            _ => Waits::Second,
-        };
-        task.reports.into_iter().map(move |report| (report, waits))
-    });
+    let reports = open.into_iter().filter_map(|open| Some((open.waits()?, open.task.reports)));
+    let reports =
+        reports.flat_map(|(waits, reports)| reports.into_iter().map(move |report| (report, waits)));
     Ok(reports.collect())
 }
 
@@ -689,7 +717,7 @@ async fn look(
 }
 
 /// Gives the next task of one of `kinds` to `person`, whose AI is `model`: the two come from `models.rs`. With it come the tasks of
-/// the same kind that wait in its batch. With none, the list is empty.
+/// the same kind that wait for the same rule and package, and in its batch. With none, the list is empty.
 pub async fn take(
     database: &PgPool,
     repository: &str,
@@ -702,12 +730,17 @@ pub async fn take(
     hold(&mut change, repository).await?;
     let mut taken = vec![];
     if let Some(first) = take_one(&mut change, repository, kinds, model, person, None).await? {
-        let others = batch(&mut change, repository, &first.task.check).await?;
+        let mut checks = vec![first.task.check.clone()];
+        checks.extend(batch(&mut change, repository, &first.task.check).await?);
         let kind = [first.kind];
         taken.push(first);
-        for check in &others {
-            let only = Some(check);
-            taken.extend(take_one(&mut change, repository, &kind, model, person, only).await?);
+        for check in &checks {
+            // A check can have more than one review: a look found more places while the first one waited.
+            while let Some(task) =
+                take_one(&mut change, repository, &kind, model, person, Some(check)).await?
+            {
+                taken.push(task);
+            }
         }
     }
     let batch = match &taken[..] {
