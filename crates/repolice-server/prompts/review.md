@@ -6,7 +6,7 @@ The lines above this text name the rule (a file), the package (a folder), the co
 
 | What you find | Your outcome |
 | --- | --- |
-| The code breaks the rule | `right`: what shows it |
+| The code breaks the rule | `right`: what shows it. It also has a `level` |
 | The code does not break the rule, and never did | `wrong`: what the code does, and which sentence of the rule let the report through |
 | The report was right, and is not now: somebody corrected the code | `closed`: what changed |
 | The code breaks the rule, and a judgement says well why it is right as it is | `closed`: the judgement, in one sentence |
@@ -15,6 +15,16 @@ The lines above this text name the rule (a file), the package (a folder), the co
 A report is right also when no person sees a difference in the product, when it is hard to correct, or when you know no correction. It is never `wrong` for such a reason. The rule says its goal, and a report is right when its problem keeps the code away from this goal.
 
 A report is right also when a detail of it is wrong, such as its line or its example, but the code has the problem. Say then what is different. **Judge only the problem.** An older report can propose a correction: a bad one does not make the report `wrong`, and you propose no other one.
+
+**Each `right` has a level.** It says who gets a wrong result, so that the most important reports are corrected first. Take the first one that is true, and only when you saw it in the code:
+
+| `level` | When | Example |
+| --- | --- | --- |
+| `user` | A person gets a wrong result today, or a text that does not help them | The cart shows a total without the discount |
+| `conflict` | Two places can give different results today, or a text says a thing that is not true | `shop-cart` and `shop-prices` round the same price in two ways |
+| `later` | Nothing is wrong today. It goes wrong only when somebody changes the code | The same list of countries is in two files, and the two are equal |
+
+First decide if the report is right, and then choose the level. The level is never a reason to say `wrong`: a report of the level `later` is real work too.
 
 The rule is only for the code of the product. It is not for tests, stories, benchmarks, sample data, scripts that only developers run, and texts such as a README, except when the rule is about them. A report whose only other place is there is `wrong`.
 
@@ -32,7 +42,7 @@ The rule is only for the code of the product. It is not for tests, stories, benc
 
    ```json
    { "outcomes": [
-     { "right": "`first(&[])` panics: `list[0]` has no check, and `render` calls it with the list of the author." },
+     { "right": "`first(&[])` panics: `list[0]` has no check, and `render` calls it with the list of the author.", "level": "user" },
      { "wrong": "The list always has an item: `parse` refuses an empty one. The sentence \"A function never panics\" let it through." },
      { "closed": "`first` gives an `Option` now." }
    ] }

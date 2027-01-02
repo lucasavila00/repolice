@@ -10,7 +10,7 @@
 //! | --- | --- | --- |
 //! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports. These and the checked reports that need a review again become a `review` job, without those that are in an open `review` or `decide` job |
 //! | `hint`: one more look | `take`, for each model that asks and did not look | Its places become initial reports, which wait for the review after the `suspect` look. After that look, the new places have a review of their own |
-//! | `review` | The end of a look | The first one adds a second one, for another model, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
+//! | `review` | The end of a look | The first one adds a second one, for another model, which does not show the first answer. When the two agree on a report, it is right, wrong or closed, and a right one has the higher one of the two levels. The others become a `decide` job |
 //! | `decide` | The end of a second review | Each report is right, wrong or closed |
 //!
 //! `models.rs` says which model can do which one.
@@ -40,6 +40,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::answer::Failure;
+use crate::reports::{LEVELS, Level};
 
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
@@ -120,14 +121,75 @@ pub struct Found {
 
 /// What a review says of a report.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "OutcomeForm", into = "OutcomeForm")]
 pub enum Outcome {
-    /// The code breaks the rule: what shows it.
-    Right(String),
+    /// The code breaks the rule: what shows it. An answer from before the levels has none.
+    Right(String, Option<Level>),
     /// The code never broke the rule: why.
     Wrong(String),
     /// The report was right, and is not now: what changed, or the judgement of the repository.
     Closed(String),
+}
+
+/// One of `right`, `wrong` and `closed`. Only `right` has a `level` next to it, and needs it.
+#[derive(Default, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OutcomeForm {
+    /// The code breaks the rule: what shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    right: Option<String>,
+    /// The code never broke the rule: why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wrong: Option<String>,
+    /// The report was right, and is not now: what changed, or the judgement of the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<String>,
+    /// Who gets a wrong result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<Level>,
+}
+
+impl TryFrom<OutcomeForm> for Outcome {
+    type Error = &'static str;
+
+    fn try_from(form: OutcomeForm) -> Result<Self, Self::Error> {
+        match form {
+            OutcomeForm { right: Some(why), wrong: None, closed: None, level } => {
+                Ok(Self::Right(why, level))
+            }
+            OutcomeForm { right: None, wrong: Some(why), closed: None, level: None } => {
+                Ok(Self::Wrong(why))
+            }
+            OutcomeForm { right: None, wrong: None, closed: Some(why), level: None } => {
+                Ok(Self::Closed(why))
+            }
+            _ => Err(
+                "an outcome has one of `right`, `wrong` and `closed`, and only `right` has a `level`",
+            ),
+        }
+    }
+}
+
+impl From<Outcome> for OutcomeForm {
+    fn from(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::Right(why, level) => Self { right: Some(why), level, ..Self::default() },
+            Outcome::Wrong(why) => Self { wrong: Some(why), ..Self::default() },
+            Outcome::Closed(why) => Self { closed: Some(why), ..Self::default() },
+        }
+    }
+}
+
+/// Of two reviews that agree, the one that counts: the second one, or the first one when its level is higher.
+fn higher<'a>(first: &'a Outcome, second: &'a Outcome) -> &'a Outcome {
+    match (first, second) {
+        (Outcome::Right(_, Some(one)), Outcome::Right(_, two))
+            if two.is_none_or(|two| *one < two) =>
+        {
+            first
+        }
+        _ => second,
+    }
 }
 
 /// A report, as a review and a reader of the checked reports see it.
@@ -147,6 +209,9 @@ pub struct Report {
     /// What the last review says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// A review does not see it: it chooses the level itself.
+    #[serde(skip)]
+    pub level: Option<Level>,
 }
 
 /// The answer of a task.
@@ -381,7 +446,7 @@ async fn close_gone(
     packages: &[String],
 ) -> Result<(), Failure> {
     sqlx::query!(
-        "UPDATE reports SET state = 'closed', why = $2, reviewed_at = now()
+        "UPDATE reports SET state = 'closed', level = NULL, why = $2, reviewed_at = now()
            WHERE repository = $1 AND state IN ('initial', 'right')
              AND (rule, package) NOT IN (SELECT * FROM UNNEST($3::TEXT[], $4::TEXT[]))",
         repository,
@@ -513,9 +578,9 @@ pub async fn take(
     let reports = if task.base.is_some() {
         sqlx::query_as!(
             Report,
-            "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports
+            r#"SELECT id, rule, package, file, code, sentence, fact, state, why, level AS "level: Level" FROM reports
                WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')
-               ORDER BY id",
+               ORDER BY id"#,
             repository,
             task.check.rule,
             task.check.package,
@@ -525,8 +590,8 @@ pub async fn take(
     } else {
         sqlx::query_as!(
             Report,
-            "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports WHERE id = ANY($1)
-               ORDER BY array_position($1, id)",
+            r#"SELECT id, rule, package, file, code, sentence, fact, state, why, level AS "level: Level" FROM reports
+               WHERE id = ANY($1) ORDER BY array_position($1, id)"#,
             &task.reports,
         )
         .fetch_all(&mut *change)
@@ -841,7 +906,8 @@ async fn reviewed(
                 one.push(other.clone());
                 two.push(outcome.clone());
             }
-            _ => {
+            other => {
+                let outcome = other.map_or(outcome, |other| higher(other, outcome));
                 if review(db, *report, &task.check.rule_hash, outcome, newer.is_some()).await? {
                     again.push(*report);
                 }
@@ -870,19 +936,21 @@ async fn review(
     outcome: &Outcome,
     is_old: bool,
 ) -> Result<bool, Failure> {
-    let (state, why) = match outcome {
-        Outcome::Right(why) => ("right", why),
-        Outcome::Wrong(why) => ("wrong", why),
-        Outcome::Closed(why) => ("closed", why),
+    let (state, why, level) = match outcome {
+        Outcome::Right(why, level) => ("right", why, *level),
+        Outcome::Wrong(why) => ("wrong", why, None),
+        Outcome::Closed(why) => ("closed", why, None),
     };
     let needs_review = sqlx::query_scalar!(
-        "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now(), needs_review = needs_review AND $5
+        "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now(), needs_review = needs_review AND $5,
+               level = $6
            WHERE id = $1 RETURNING needs_review",
         report,
         state,
         why,
         rule_hash,
         is_old,
+        level as Option<Level>,
     )
     .fetch_optional(db)
     .await?;
@@ -912,9 +980,9 @@ pub async fn checked(
 ) -> Result<(Vec<Report>, i64), Failure> {
     let reports = sqlx::query_as!(
         Report,
-        "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports
+        r#"SELECT id, rule, package, file, code, sentence, fact, state, why, level AS "level: Level" FROM reports
            WHERE repository = $1 AND state = 'right' AND ($2::TEXT IS NULL OR package = $2)
-           ORDER BY package, rule, file, id",
+           ORDER BY package, array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id"#,
         repository,
         package,
     )
@@ -985,9 +1053,18 @@ fn check(kind: Kind, task: &Task, answer: &Answer) -> Result<(), String> {
                 let sent = outcomes.len();
                 return Err(format!("The task has {asked} reports, and you sent {sent} outcomes."));
             }
-            outcomes.iter().try_for_each(|outcome| match outcome {
-                Outcome::Right(why) | Outcome::Wrong(why) | Outcome::Closed(why) => filled(&[why]),
-            })
+            for (at, outcome) in outcomes.iter().enumerate() {
+                let (Outcome::Right(why, _) | Outcome::Wrong(why) | Outcome::Closed(why)) = outcome;
+                filled(&[why])?;
+                if matches!(outcome, Outcome::Right(_, None)) {
+                    return Err(format!(
+                        "The outcome {} is `right` and has no `level`. Each `right` needs one next to it, such as \
+                         {{ \"right\": \"…\", \"level\": \"later\" }}. {LEVELS}",
+                        at + 1
+                    ));
+                }
+            }
+            Ok(())
         }
         (false, Answer::Found(_)) => Err("A review task needs `outcomes`.".to_owned()),
     }

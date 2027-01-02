@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS \"sentence!\",\n                  state AS \"verdict: Verdict\", count(*) AS \"count!\"\n             FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n             GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5",
+  "query": "SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS \"sentence!\",\n                  state AS \"verdict: Verdict\", level AS \"level: Level\", count(*) AS \"count!\"\n             FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n             GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6",
   "describe": {
     "columns": [
       {
@@ -55,6 +55,17 @@
       },
       {
         "ordinal": 5,
+        "name": "level: Level",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "count!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -72,8 +83,9 @@
       false,
       null,
       false,
+      true,
       null
     ]
   },
-  "hash": "2dd8385bba34a1cea5b1def5637c2cbdea8990ed01777af9e67f69b9565b0367"
+  "hash": "226565d930c476164dd0a7c9a35a4ee97e425cfb869a81792cf3886d321af65b"
 }

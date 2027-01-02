@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports WHERE id = ANY($1)\n               ORDER BY array_position($1, id)",
+  "query": "SELECT id, rule, package, file, code, sentence, fact, state, why, level AS \"level: Level\" FROM reports\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')\n               ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -101,11 +101,24 @@
             "name": "why"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "level: Level",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "level"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8Array"
+        "Text",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -117,8 +130,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "724a8c35d1fc381430bcb1d51fa20a7138dfe1ae5fba67f419cc1e6de3eab609"
+  "hash": "f0f03ed071ad0c7c80a5554ffb811e3a19cc99aa0737903aabef7e19ff44b788"
 }

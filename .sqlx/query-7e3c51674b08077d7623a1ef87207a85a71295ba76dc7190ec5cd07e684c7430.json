@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports\n           WHERE repository = $1 AND state = 'right' AND ($2::TEXT IS NULL OR package = $2)\n           ORDER BY package, rule, file, id",
+  "query": "SELECT id, repository, package, rule, file, code, fact, state AS \"verdict: Verdict\", level AS \"level: Level\" FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n               AND ($3::TEXT IS NULL OR package = $3)\n               AND ($4::TEXT IS NULL OR rule = $4)\n               AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)\n               AND CASE WHEN $6::TEXT IS NULL THEN state IN ('initial', 'right') ELSE state = $6 END\n             WINDOW of_package AS (PARTITION BY repository, package)\n             ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,\n               count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,\n               count(*) FILTER (WHERE state = 'right') OVER of_package DESC, package, state <> 'right',\n               array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id\n             LIMIT $7 OFFSET $8",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "rule",
+        "name": "repository",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "reports",
-            "name": "rule"
+            "name": "repository"
           }
         }
       },
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "rule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "rule"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "file",
         "type_info": "Text",
         "origin": {
@@ -48,24 +59,13 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "code",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "reports",
             "name": "code"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
-        "name": "sentence",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "sentence"
           }
         }
       },
@@ -82,7 +82,7 @@
       },
       {
         "ordinal": 7,
-        "name": "state",
+        "name": "verdict: Verdict",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,12 +93,12 @@
       },
       {
         "ordinal": 8,
-        "name": "why",
+        "name": "level: Level",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "reports",
-            "name": "why"
+            "name": "level"
           }
         }
       }
@@ -106,7 +106,13 @@
     "parameters": {
       "Left": [
         "Text",
-        "Text"
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -121,5 +127,5 @@
       true
     ]
   },
-  "hash": "96227e56921f7765e0e7020c6e203512114b68fa8800def1cf71f0a8136c06fc"
+  "hash": "7e3c51674b08077d7623a1ef87207a85a71295ba76dc7190ec5cd07e684c7430"
 }

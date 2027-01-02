@@ -11,7 +11,7 @@ One server has many repositories. Each person who can sign in sees all of them.
 It is like an issue tracker with a filter:
 
 1. **Initial reports:** a cheap model finds the places that can break a rule. Other models can add hints, which are more places to check.
-2. **Checked reports:** two different cheap models check each one, and a strong model decides when the two do not agree. Only the right ones stay.
+2. **Checked reports:** two different cheap models check each one, and a strong model decides when the two do not agree. Only the right ones stay. Each one has a level, and those where a person gets a wrong result today are first.
 
 What you do with a checked report is not a part of repolice: correct the code, write a GitHub issue, or nothing. Only a new investigation closes a report: after you corrected the code, or after you wrote in your repository why the code is right as it is, which is a judgement ([ADR 3](docs/adr/3-repolice-ends-at-a-checked-report.md)). There is one exception: `repolice push` closes the reports of a package or a rule that is not in the repository now.
 

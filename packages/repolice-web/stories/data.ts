@@ -1,14 +1,18 @@
 // The example data. The reports are those of a real run on aula, in reports.json.
-import type { Board, Call, Calls, Finding, List, Sum, Verdict } from "../src/contract.ts";
+import type { Board, Call, Calls, Finding, Level, List, Sum, Verdict } from "../src/contract.ts";
 import { VERDICTS } from "../src/reports/verdict.tsx";
 import found from "./reports.json";
 
 const NOW = Date.parse("2027-01-01T15:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
 
+const LEVELS: readonly Level[] = ["user", "conflict", "later"];
+
 export const REPORTS: readonly Finding[] = found.map((report) => ({
   ...report,
   verdict: VERDICTS.find((verdict) => verdict === report.verdict) ?? "initial",
+  // Some have no level yet.
+  level: report.verdict === "right" ? LEVELS[report.id % 4] : null,
 }));
 
 /** Another repository. It has rules with the same names, and they are not the same rules. */
@@ -22,27 +26,36 @@ export const SHOP: readonly Finding[] = REPORTS.slice(0, 14).map((report, index)
 export const REPOSITORIES: readonly string[] = ["acme/shop", "lucasavila00/aula"];
 
 export const unreviewed = (reports: readonly Finding[]): readonly Finding[] =>
-  reports.map((report) => ({ ...report, verdict: "initial", why: null, reviewedAt: null }));
+  reports.map((report) => ({ ...report, verdict: "initial", level: null, why: null, reviewedAt: null }));
 
-/** As the server does it: one sum for each package, sentence and verdict. */
+/** As the server does it: one sum for each package, sentence, verdict and level. */
 export function sums(reports: readonly Finding[]): readonly Sum[] {
   const first = (sentence: string): string => (sentence.split(". ")[0] ?? "").replace(/\.$/, "");
   const key = (report: Finding): string =>
-    [report.repository, report.package, report.rule, first(report.sentence), report.verdict].join("|");
+    [report.repository, report.package, report.rule, first(report.sentence), report.verdict, report.level].join("|");
   return [...Map.groupBy(reports, key).values()].flatMap((group) =>
-    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict }) => ({
+    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict, level }) => ({
       repository,
       package: name,
       rule,
       sentence: first(sentence),
       verdict,
+      level,
       count: group.length,
     })),
   );
 }
 
+/** In the order of the server: by the levels of the package, and then by the level of the report. */
 export function list(reports: readonly Finding[], shown: readonly Verdict[]): List {
-  const rows = reports.filter(({ verdict }) => shown.includes(verdict));
+  const some = reports.filter(({ verdict }) => shown.includes(verdict));
+  const place = ({ verdict, level }: Finding): number =>
+    verdict !== "right" ? 4 : level == null ? 3 : LEVELS.indexOf(level);
+  const weight = (group: readonly Finding[]): number =>
+    [0, 1, 2, 3].reduce((sum, at) => sum * 100 + group.filter((report) => place(report) === at).length, 0);
+  const rows = [...Map.groupBy(some, (report) => `${report.repository} ${report.package}`).values()]
+    .toSorted((a, b) => weight(b) - weight(a))
+    .flatMap((group) => group.toSorted((a, b) => place(a) - place(b)));
   return { sums: sums(reports), rows: rows.slice(0, 50), page: 1, pageSize: 50 };
 }
 

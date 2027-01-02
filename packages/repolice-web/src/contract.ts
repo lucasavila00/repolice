@@ -144,7 +144,11 @@ sentence: string,
 /**
  * What the last review says.
  */
-why: string | null | undefined, foundAt: string, reviewedAt: string | null | undefined, id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, };
+why: string | null | undefined, foundAt: string, reviewedAt: string | null | undefined, id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, 
+/**
+ * Only of a checked report. With none, it is not known yet: the next review gives it.
+ */
+level: Level | null | undefined, };
 
 export type HomeProps = { email: string, list: ReadonlyArray<Repository>, sums: ReadonlyArray<Sum>, };
 
@@ -195,6 +199,11 @@ now: string, };
 export type JobPath = { id: number, };
 
 export type JobProps = { email: string, repositories: ReadonlyArray<string>, job: Job, };
+
+/**
+ * Who gets a wrong result from a checked report. The most important one is first.
+ */
+export type Level = "user" | "conflict" | "later";
 
 /**
  * One part of the list, and the sums of all the reports that have the text of the search.
@@ -261,7 +270,11 @@ export type ReportProps = { email: string, repositories: ReadonlyArray<string>, 
 /**
  * A report in the list.
  */
-export type ReportRow = { id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, };
+export type ReportRow = { id: number, repository: string, package: string, rule: string, file: string, code: string, fact: string, verdict: Verdict, 
+/**
+ * Only of a checked report. With none, it is not known yet: the next review gives it.
+ */
+level: Level | null | undefined, };
 
 export type ReportsProps = { email: string, repositories: ReadonlyArray<string>, list: List, find: Find, };
 
@@ -365,13 +378,13 @@ oldestWaitingSeconds: number | null | undefined, };
 export type State = "active" | "waiting" | "paused" | "completed" | "failed";
 
 /**
- * How many reports of one package, one sentence of a rule and one verdict there are.
+ * How many reports of one package, one sentence of a rule, one verdict and one level there are.
  */
 export type Sum = { repository: string, package: string, rule: string, 
 /**
  * The first sentence of the place in the rule: the models quote more or less of the text after it.
  */
-sentence: string, verdict: Verdict, count: number, };
+sentence: string, verdict: Verdict, level: Level | null | undefined, count: number, };
 
 /**
  * What the last review says of a report.
