@@ -19,7 +19,7 @@ repolice always asks for the summary and the opinion, and refuses an answer with
 
 1. **The goal.** What do you get when no code breaks the rule? Write it in the words of the owner, with the reason. The agents decide with it what real work is.
 2. **The questions.** What must an agent explain about the package before it searches? A good question has an answer that is a list from the code. It has no good answer when the code is wrong. Say also which answer is weak: "package X needs it".
-3. **What breaks the rule**, each one with **the fact** that shows it. Another agent must be able to check the fact in one minute: an input and its result, a path, a quote, a search.
+3. **What breaks the rule**, each one with **the fact** that shows it. Another agent must be able to check the fact in one minute: an input and its result, a path, a quote, a search. Ask there for no correction and no cause: a model that finds problems well proposes weak corrections. What you know about a good correction goes in its own part of the rule, for the one who corrects the code.
 4. **What does not break the rule.**
 5. **One example**, from your code, with its correction.
 6. **Where it is true**: which code the rule is for, and which line is the place of a report.

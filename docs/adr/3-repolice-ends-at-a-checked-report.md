@@ -19,7 +19,7 @@ Date: 2027-01-01. Status: accepted.
 
 ## Why
 
-- To find a problem and to correct it are two different works, with different models, prices and people.
+- To find a problem and to correct it are two different works, with different models, prices and people. So a report proves the problem and proposes no correction. The model that found it saw one package, and its corrections were often too small: it gave one constant for an error text that four places had, and the cause was a missing type.
 - A review that only says "right" or "wrong" is small, and easy to compare with another one.
 - Each team has its own way to correct code and to write issues.
 
