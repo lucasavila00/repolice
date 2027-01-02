@@ -1,0 +1,1 @@
+Call `take` one time, with the repository `{repository}`, the kind `{kind}` and the model `{model}`. Do all that it gives, and send each result with `done`. Run the command that `done` gives. Then answer with only the line that `done` or `take` gives for your last message.

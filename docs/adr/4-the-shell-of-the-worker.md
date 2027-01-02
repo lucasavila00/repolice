@@ -1,6 +1,6 @@
 # 4. The worker runs real programs on WASI, and no real shell
 
-Date: 2027-01-01. Status: accepted. It is not built yet: a test of it runs now. If the test shows that a part does not work, change this ADR.
+Date: 2027-01-01. Status: accepted. It is the shell of [`repolice-worker`](../../crates/repolice-worker/README.md), which has no command that writes a file yet.
 
 ## Decision
 
@@ -10,7 +10,7 @@ This is about the small worker of ours that calls a model with no agent ([ADR 2]
 
 - **The runner is ours.** It parses the bash, and runs pipes, lists, loops and variables. It is for the scripts that an agent writes now, and not for old scripts. **It never behaves in a different way from bash.** What it does not support, or what is not clear, it refuses before anything runs, and it says what to write in its place.
 - **Each command is the real program, compiled to WASI**: the real ripgrep, and not a copy of it. WASI is the small set of system calls of WebAssembly. wasmtime runs the program inside the worker.
-- **The worker answers the system calls.** The files are in memory, for each task: a read comes from the git commit, with no checkout, and a write stays on top of it (copy on write) until the task ends. There is no network.
+- **The worker answers the system calls.** The files are in memory, for each task: a read comes from the git commit, with no checkout, and a write stays on top of it (copy on write) until the task ends. `git worktree add` makes a folder in memory too. There is no network: only `git fetch origin <commit>` gets something, and our program does it.
 
 **This is the sandbox.** A program can do only what we answer. We add no second protection in case it fails: if we do not trust it, we take another one.
 

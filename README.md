@@ -100,6 +100,7 @@ The server needs four lists of models: `HINT_MODELS`, `SUSPECT_MODELS`, `REVIEW_
 | [`crates/repolice-git`](crates/repolice-git/README.md) | The checks of a checkout: git, the workspaces and the files |
 | [`crates/repolice-cli`](crates/repolice-cli/README.md) | The program `repolice` |
 | [`crates/repolice-server`](crates/repolice-server/README.md) | The server: the tasks of repolice, MCP, the sign-in and the data of the pages |
+| [`crates/repolice-worker`](crates/repolice-worker/README.md) | The program `repolice-worker`: a model with a shell of its own does tasks. It is one more AI for the server |
 | [`packages/repolice-web`](packages/repolice-web/README.md) | The pages, with React |
 | [`crates/job-queue-board`](crates/job-queue-board/README.md) | The data of the page of `job-queue`. It knows nothing of repolice too |
 | [`crates/job-queue`](crates/job-queue/README.md) | A job queue in Postgres, which knows nothing of repolice |
