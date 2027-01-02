@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reports SET needs_review = true\n               WHERE id = ANY($1) AND (state = 'closed' OR (state = 'wrong' AND rule_hash IS DISTINCT FROM $2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0fb4b8b963d0104c633035dcdc74b86864cbbbb2303868f5ffb70eb27afdefb6"
+}

@@ -22,7 +22,7 @@ const MOST_OF_NAME: usize = 200;
 /// A ticket has 64 characters, a token has 43, and the key of a URL has more.
 const SECRET: usize = 43;
 /// The fields whose values the log keeps, at each depth. Of another one, it keeps only the name.
-const FIELDS: [&str; 20] = [
+const FIELDS: [&str; 21] = [
     "repository",
     "model",
     "kind",
@@ -36,6 +36,7 @@ const FIELDS: [&str; 20] = [
     "summary",
     "opinion",
     "places",
+    "touched",
     "file",
     "code",
     "rule",

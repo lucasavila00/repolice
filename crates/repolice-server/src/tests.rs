@@ -49,9 +49,14 @@ fn check(rule: &str, package: &str, hash: &str) -> Check {
     }
 }
 
+/// The answer of a look. A change touches no report.
 fn found(places: Vec<Place>) -> Answer {
+    touching(places, Some(vec![]))
+}
+
+fn touching(places: Vec<Place>, touched: Option<Vec<i64>>) -> Answer {
     let (summary, opinion) = ("A list library.".to_owned(), "`first` is the weakest.".to_owned());
-    Answer::Found(Found { summary, opinion, places })
+    Answer::Found(Found { summary, opinion, places, touched })
 }
 
 fn place(file: &str) -> Place {
@@ -138,6 +143,32 @@ async fn hint(database: &PgPool, model: &str) -> Option<Taken> {
 async fn looked(database: &PgPool, places: Vec<Place>) {
     let task = look(database, ONE).await.unwrap();
     assert_eq!(answer(database, &task, found(places)).await.unwrap(), "Saved.");
+}
+
+/// The look at a change that touches the open reports in these files.
+async fn looked_at_change(database: &PgPool, places: Vec<Place>, touched: &[&str]) {
+    let task = look(database, ONE).await.unwrap();
+    assert!(task.task.base.is_some());
+    let touched = numbers(&task, touched);
+    assert_eq!(answer(database, &task, touching(places, Some(touched))).await.unwrap(), "Saved.");
+}
+
+/// The numbers of the reports in these files.
+fn numbers(task: &Taken, files: &[&str]) -> Vec<i64> {
+    let reports = task.reports.iter().filter(|report| files.contains(&&*report.file));
+    reports.map(|report| report.id).collect()
+}
+
+/// The check of a package whose code is this one.
+fn code(package_hash: &str) -> [Check; 1] {
+    let package_hash = package_hash.to_owned();
+    [Check { package_hash, ..check("no-panic", "crates/list", "1") }]
+}
+
+/// The files of the checked reports.
+async fn right_files(database: &PgPool) -> Vec<String> {
+    let reports = checked(database, SHOP, None).await.unwrap().0;
+    reports.into_iter().map(|report| report.file).collect()
 }
 
 /// The number of checks that need a suspect look.
@@ -366,40 +397,157 @@ fn one_model_is_not_enough_for_the_reviews() {
 #[sqlx::test]
 async fn only_a_new_review_closes_a_report(database: PgPool) {
     tables(&database).await;
-    // The review after a check of the package with these places.
-    let reviewed = async |package_hash: &str, files: &[&str]| {
-        let package_hash = package_hash.to_owned();
-        let check = Check { package_hash, ..check("no-panic", "crates/list", "1") };
-        push(&database, SHOP, "c", &[check]).await.unwrap();
-        // White space does not count.
-        let code = format!("list{}[0]", " ".repeat(files.len()));
-        let place = |file: &&str| Place { code: code.clone(), ..place(file) };
-        looked(&database, files.iter().map(place).collect()).await;
-        next(&database, None).await
-    };
-    let open = async || {
-        let reports = checked(&database, SHOP, None).await.unwrap().0;
-        reports.into_iter().map(|report| report.file).collect::<Vec<_>>()
-    };
-    let review = reviewed("p1", &["a.rs", "b.rs"]).await.unwrap();
+    // White space does not count.
+    let place = |file: &str, space: &str| Place { code: format!("list{space}[0]"), ..place(file) };
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    looked(&database, vec![place("a.rs", ""), place("b.rs", "")]).await;
+    let review = next(&database, None).await.unwrap();
     agree(&database, &review, vec![right(), wrong()]).await;
 
-    // The wrong one does not come back: the rule is the same. The right one has a review again, also when nobody found it.
-    let review = reviewed("p2", &["b.rs"]).await.unwrap();
-    assert_eq!(files(&review), ["a.rs"]);
-    agree(&database, &review, vec![right()]).await;
-    let review = reviewed("p3", &["c.rs"]).await.unwrap();
+    // The wrong one does not come back: the rule is the same. The change touches the right one.
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    looked_at_change(&database, vec![place("b.rs", " "), place("c.rs", "")], &["a.rs"]).await;
+    let review = next(&database, None).await.unwrap();
     assert_eq!(files(&review), ["a.rs", "c.rs"]);
     assert_eq!((&*review.reports[0].state, &*review.reports[1].state), ("right", "initial"));
+    assert_eq!(right_files(&database).await, ["a.rs"]);
     let closed = Outcome::Closed("It has a check now.".to_owned());
     agree(&database, &review, vec![closed, right()]).await;
-    assert_eq!(open().await, ["c.rs"]);
+    assert_eq!(right_files(&database).await, ["c.rs"]);
 
-    // The correction went away.
-    let review = reviewed("p4", &["a.rs"]).await.unwrap();
-    assert_eq!(files(&review), ["a.rs", "c.rs"]);
-    agree(&database, &review, vec![right(), right()]).await;
-    assert_eq!(open().await, ["a.rs", "c.rs"]);
+    // The correction went away. The change does not touch the other report.
+    push(&database, SHOP, "c3", &code("p3")).await.unwrap();
+    looked_at_change(&database, vec![place("a.rs", "  ")], &[]).await;
+    let review = next(&database, None).await.unwrap();
+    assert_eq!(files(&review), ["a.rs"]);
+    agree(&database, &review, vec![right()]).await;
+    assert_eq!(right_files(&database).await, ["a.rs", "c.rs"]);
+}
+
+#[sqlx::test]
+async fn a_full_look_gives_a_review_to_the_right_reports_that_it_did_not_find(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    looked(&database, vec![place("a.rs"), place("b.rs")]).await;
+    agree(&database, &next(&database, None).await.unwrap(), vec![right(), right()]).await;
+
+    // A new text of the rule makes a look at the full package. A hint moves nothing.
+    push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
+    let other = hint(&database, THREE).await.unwrap();
+    answer(&database, &other, found(vec![])).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    let review = next(&database, None).await.unwrap();
+    assert_eq!(files(&review), ["b.rs"]);
+    agree(&database, &review, vec![Outcome::Closed("It is gone.".to_owned())]).await;
+    assert_eq!(right_files(&database).await, ["a.rs"]);
+
+    // With all of them found again, there is no review.
+    push(&database, SHOP, "c3", &[check("no-panic", "crates/list", "3")]).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    assert!(next(&database, None).await.is_none());
+    assert_eq!(right_files(&database).await, ["a.rs"]);
+}
+
+#[sqlx::test]
+async fn a_look_at_a_change_says_which_reports_it_touches(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    // The look at the full package needs no `touched`, and no report has a number there.
+    let first = look(&database, ONE).await.unwrap();
+    let refused = answer(&database, &first, touching(vec![], Some(vec![1]))).await.unwrap_err();
+    assert!(refused.starts_with("`touched` has 1, and no report"), "{refused}");
+    let places = vec![place("a.rs"), place("b.rs")];
+    assert_eq!(answer(&database, &first, touching(places, None)).await.unwrap(), "Saved.");
+    agree(&database, &next(&database, None).await.unwrap(), vec![right(), right()]).await;
+    let of_hint = hint(&database, THREE).await.unwrap();
+    answer(&database, &of_hint, found(vec![])).await.unwrap();
+
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    let change = look(&database, ONE).await.unwrap();
+    let numbers = numbers(&change, &["a.rs", "b.rs"]);
+    let text = told(SHOP, &change).unwrap();
+    for number in &numbers {
+        assert!(text.contains(&format!(r#""number": {number}"#)), "{text}");
+    }
+    let refused = answer(&database, &change, touching(vec![], None)).await.unwrap_err();
+    assert!(refused.contains("`found` needs `touched`"), "{refused}");
+    let unknown = numbers[1] + 100;
+    let other = touching(vec![], Some(vec![numbers[0], unknown]));
+    let refused = answer(&database, &change, other).await.unwrap_err();
+    assert!(refused.starts_with(&format!("`touched` has {unknown}, and no report")), "{refused}");
+
+    // A hint has the same form, and moves nothing.
+    let of_hint = hint(&database, THREE).await.unwrap();
+    assert!(answer(&database, &of_hint, touching(vec![], None)).await.is_err());
+    answer(&database, &of_hint, touching(vec![], Some(vec![numbers[0]]))).await.unwrap();
+
+    answer(&database, &change, touching(vec![], Some(vec![numbers[1]]))).await.unwrap();
+    let review = next(&database, None).await.unwrap();
+    assert_eq!(files(&review), ["b.rs"]);
+    agree(&database, &review, vec![right()]).await;
+    assert!(next(&database, None).await.is_none());
+
+    // With none, there is no review.
+    push(&database, SHOP, "c3", &code("p3")).await.unwrap();
+    looked_at_change(&database, vec![], &[]).await;
+    assert!(next(&database, None).await.is_none());
+    assert_eq!(right_files(&database).await, ["a.rs", "b.rs"]);
+}
+
+#[sqlx::test]
+async fn a_look_that_does_not_count_still_says_what_its_change_touches(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    looked(&database, vec![place("a.rs"), place("b.rs")]).await;
+    agree(&database, &next(&database, None).await.unwrap(), vec![right(), right()]).await;
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    let change = look(&database, ONE).await.unwrap();
+    push(&database, SHOP, "c3", &code("p3")).await.unwrap();
+    let touched = Some(numbers(&change, &["a.rs"]));
+    let said = answer(&database, &change, touching(vec![], touched)).await.unwrap();
+    assert!(said.contains("the new code still needs a look"), "{said}");
+    assert!(next(&database, Some(Kind::Review)).await.is_none());
+
+    // The next look is only about what changed after that one.
+    let change = look(&database, ONE).await.unwrap();
+    assert_eq!(change.task.base.as_deref(), Some("c2"));
+    answer(&database, &change, found(vec![])).await.unwrap();
+    assert_eq!(files(&next(&database, None).await.unwrap()), ["a.rs"]);
+}
+
+#[sqlx::test]
+async fn a_report_that_changed_during_its_review_has_one_more(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    looked(&database, vec![place("a.rs"), place("b.rs")]).await;
+    let first = next(&database, None).await.unwrap();
+    answer(&database, &first, Answer::Outcomes(vec![right(), right()])).await.unwrap();
+    let old = second(&database).await.unwrap();
+
+    // The correction of one report comes while an AI reads the old code. Its answer counts for the two.
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    looked_at_change(&database, vec![], &["a.rs"]).await;
+    assert!(next(&database, None).await.is_none());
+    let outcomes = Answer::Outcomes(vec![right(), right()]);
+    assert_eq!(answer(&database, &old, outcomes).await.unwrap(), "Saved.");
+    assert_eq!(right_files(&database).await, ["a.rs", "b.rs"]);
+
+    // The report that the change touches does not stay so.
+    let review = next(&database, None).await.unwrap();
+    assert_eq!((&*review.task.commit, files(&review)), ("c2", vec!["a.rs"]));
+    agree(&database, &review, vec![Outcome::Closed("It has a check now.".to_owned())]).await;
+    assert_eq!(right_files(&database).await, ["b.rs"]);
+    assert!(next(&database, None).await.is_none());
+
+    // A review that waits during the push reads the new code, so it is enough.
+    push(&database, SHOP, "c3", &code("p3")).await.unwrap();
+    looked_at_change(&database, vec![], &["b.rs"]).await;
+    push(&database, SHOP, "c4", &code("p4")).await.unwrap();
+    looked_at_change(&database, vec![], &["b.rs"]).await;
+    let review = next(&database, None).await.unwrap();
+    assert_eq!((&*review.task.commit, files(&review)), ("c4", vec!["b.rs"]));
+    agree(&database, &review, vec![right()]).await;
+    assert!(next(&database, None).await.is_none());
 }
 
 #[sqlx::test]
@@ -932,10 +1080,10 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
     let full = look(&database, ONE).await.unwrap();
     assert_eq!((&*full.task.check.package, &full.task.base), ("crates/list", &None));
     answer(&database, &full, found(vec![place("a.rs"), place("b.rs")])).await.unwrap();
-    // Its review is a new one, also with the same hashes.
+    // Its review is a new one, also with the same hashes. The report that it found again is still right.
     let review = next(&database, None).await.unwrap();
-    assert_eq!(files(&review), ["a.rs", "b.rs"]);
-    agree(&database, &review, vec![right(), right()]).await;
+    assert_eq!(files(&review), ["b.rs"]);
+    agree(&database, &review, vec![right()]).await;
     hours_pass().await;
     assert_eq!(push(&database, SHOP, "c3", &checks).await.unwrap(), 0);
 }

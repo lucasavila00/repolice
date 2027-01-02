@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM reports\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state IN ('initial', 'right') OR found_again)\n               ORDER BY id",
+  "query": "SELECT id FROM reports\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state = 'initial' OR needs_review)\n               ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "d619689f84d0b9e53d3dd9ceb575b250d3ce342424d4b7d2cf3ada7223ec1297"
+  "hash": "edc20bbb89d8572ae657d67e3f56826e594ba714e229267a454ae4545ed81bb8"
 }
