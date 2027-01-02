@@ -26,7 +26,7 @@ async fn a_person_looks_at_the_parts_of_a_queue_and_at_a_job(pool: PgPool) {
         data: json!({ "to": format!("<{at}>"), "a&b": [1, { "deep": true }] }),
     };
     add(db, "post", &(1..=120).map(new).collect::<Vec<_>>()).await.unwrap();
-    let taken = take(db, "post", &["mail"], "ana", Duration::from_secs(60), no_source)
+    let taken = take(db, "post", &["mail"], None, "ana", Duration::from_secs(60), no_source)
         .await
         .unwrap()
         .unwrap();
