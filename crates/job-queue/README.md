@@ -14,7 +14,7 @@ A job queue in Postgres, like BullMQ. A job has a name and JSON data. A worker t
 | --- | --- |
 | `migrate` | It makes the tables |
 | `add` | It adds jobs. A key that the queue has is not added again |
-| `take` | It locks the next job for a worker, of the names that the worker can do. When none waits, it asks the app for a job to make: see below. A lock that ended frees its job, or ends it after its last attempt |
+| `take` | It locks the next job for a worker, of the names that the worker can do. It can leave out the jobs whose data has a part that the app gives. When none waits, it asks the app for a job to make: see below. A lock that ended frees its job, or ends it after its last attempt |
 | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 | `set_data` | It changes the data of a job that a worker has |
 | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until the number of attempts that it has |

@@ -15,7 +15,7 @@ use crate::checks::{
 };
 use crate::config::{Config, Origin};
 use crate::mcp::{no_task, told};
-use crate::models::{Models, list, model_name};
+use crate::models::{Models, list, model_name, reviewers};
 use crate::push::{self, Key};
 use crate::reports::{self, Find, Verdict};
 use crate::sealed::{Use, seal_value};
@@ -27,8 +27,10 @@ const ANA: &str = "ana@example.com";
 /// Three models. The first one did all the looks before the table `checks`. The lists permit the second one only to decide, and the
 /// third one only to give hints.
 const ONE: &str = "deepseek-v4.1-flash-1214";
-const TWO: &str = "kimi-k3";
+const TWO: &str = "glm-5.4";
 const THREE: &str = "glm-5";
+/// The other model for reviews.
+const FOUR: &str = "glm-5.3-flash";
 
 /// The tables of the queue. The macro makes those of this crate.
 async fn tables(database: &PgPool) {
@@ -85,7 +87,7 @@ fn models() -> Models {
     Models {
         hint: list(&[THREE]),
         suspect: list(&[ONE]),
-        review: list(&[ONE]),
+        review: list(&[ONE, FOUR]),
         decide: list(&[TWO]),
     }
 }
@@ -112,6 +114,11 @@ fn web_app() -> WebApp {
 async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
     let kinds = kind.map_or(vec![Kind::Suspect, Kind::Review, Kind::Decide], |kind| vec![kind]);
     take(database, SHOP, &kinds, ONE, ANA).await.unwrap()
+}
+
+/// The next review of the other model.
+async fn second(database: &PgPool) -> Option<Taken> {
+    take(database, SHOP, &[Kind::Review], FOUR, ANA).await.unwrap()
 }
 
 /// The next suspect task of a model.
@@ -230,7 +237,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
 /// Two reviews that say the same.
 async fn agree(database: &PgPool, first: &Taken, outcomes: Vec<Outcome>) {
     answer(database, first, Answer::Outcomes(outcomes.clone())).await.unwrap();
-    let second = next(database, Some(Kind::Review)).await.unwrap();
+    let second = second(database).await.unwrap();
     assert_eq!(files(&second), files(first));
     answer(database, &second, Answer::Outcomes(outcomes)).await.unwrap();
 }
@@ -246,7 +253,7 @@ async fn a_strong_model_decides_only_what_two_reviews_do_not_agree_on(database: 
     answer(&database, &first, outcomes).await.unwrap();
     // One review is not enough.
     assert_eq!(checked(&database, SHOP, None).await.unwrap().1, 3);
-    let second = next(&database, None).await.unwrap();
+    let second = second(&database).await.unwrap();
     assert_eq!((second.kind, files(&second)), (Kind::Review, vec!["a.rs", "b.rs", "c.rs"]));
     let outcomes = Answer::Outcomes(vec![right(), wrong(), wrong()]);
     answer(&database, &second, outcomes).await.unwrap();
@@ -264,6 +271,57 @@ async fn a_strong_model_decides_only_what_two_reviews_do_not_agree_on(database: 
     let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
     assert_eq!((open.len(), waiting), (2, 0));
     assert!(next(&database, None).await.is_none());
+}
+
+#[sqlx::test]
+async fn two_different_models_do_the_two_reviews(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    // Only an answer counts: the first model gave the review back.
+    let back = second(&database).await.unwrap();
+    fail(&database, &back.ticket, "no access").await.unwrap().unwrap();
+    let first = next(&database, Some(Kind::Review)).await.unwrap();
+    answer(&database, &first, Answer::Outcomes(vec![right()])).await.unwrap();
+
+    let same = model_name("openrouter/deepseek/deepseek-v4.1-flash-1214:floor");
+    let kinds = [Kind::Suspect, Kind::Review];
+    assert!(take(&database, SHOP, &kinds, &same, ANA).await.unwrap().is_none());
+    let db = &mut *database.acquire().await.unwrap();
+    let text = no_task(&[Kind::Review], ONE, &left(db, &models(), SHOP, ONE).await.unwrap());
+    assert!(
+        text.ends_with(
+            "NO review TASK. 1 reviews wait for another model, because deepseek-v4.1-flash-1214 did the first review of them. \
+             Queue: suspect 0 wait, 0 run; review 1 wait (1 for another model), 0 run; decide 0 wait, 0 run."
+        ),
+        "{text}"
+    );
+    let line = left(db, &models(), SHOP, FOUR).await.unwrap().line;
+    assert!(line.contains("review 1 wait, 0 run"), "{line}");
+
+    // A failure of the second review changes nothing. Its text says nothing of the first one.
+    let task = second(&database).await.unwrap();
+    let text = told(SHOP, &task).unwrap();
+    assert!(!text.contains(ONE) && !text.contains("calls it with an empty list"), "{text}");
+    fail(&database, &task.ticket, "no access").await.unwrap().unwrap();
+    assert!(next(&database, Some(Kind::Review)).await.is_none());
+
+    // A suspect look at new code puts a new review in its place, and each model can do this one.
+    push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
+    looked(&database, vec![]).await;
+    let first = next(&database, Some(Kind::Review)).await.unwrap();
+    assert_eq!(first.task.commit, "c2");
+    agree(&database, &first, vec![right()]).await;
+    assert_eq!(checked(&database, SHOP, None).await.unwrap().0.len(), 1);
+}
+
+#[test]
+fn one_model_is_not_enough_for_the_reviews() {
+    assert_eq!(reviewers("a, b").unwrap(), ["a", "b"]);
+    for text in ["a", "a, a"] {
+        let error = reviewers(text).unwrap_err().to_string();
+        assert!(error.starts_with("REVIEW_MODELS has only one model"), "{error}");
+    }
 }
 
 #[sqlx::test]
@@ -416,7 +474,7 @@ fn a_model_gets_only_the_kinds_of_its_lists() {
         (
             Kind::Review,
             TWO,
-            "kimi-k3 cannot do review tasks on this server, and can do only these kinds: decide.",
+            "glm-5.4 cannot do review tasks on this server, and can do only these kinds: decide.",
         ),
         (
             Kind::Hint,
@@ -433,10 +491,10 @@ fn a_model_gets_only_the_kinds_of_its_lists() {
     assert_eq!(both.kinds(Some(Kind::Hint), ONE).unwrap(), [Kind::Hint]);
 
     // With no work, a model of a step reads nothing about hints.
-    let left = Left { wait: 3, line: String::new() };
+    let left = Left { wait: 3, second_reviews: 2, line: String::new() };
     let text = no_task(&[Kind::Decide], TWO, &left);
     assert!(
-        text.contains("NO decide TASK. There is no work for kimi-k3 now.")
+        text.contains("NO decide TASK. There is no work for glm-5.4 now.")
             && !text.contains("hint"),
         "{text}"
     );
@@ -448,7 +506,7 @@ fn a_model_that_is_not_registered_gets_no_task() {
     let kinds = [Kind::Hint, Kind::Suspect, Kind::Review, Kind::Decide];
     for asked in kinds.map(Some).into_iter().chain([None]) {
         // A name that is near is not the name.
-        for name in ["deepseek-v4.1-flash", "glm-5.4", "opencode"] {
+        for name in ["deepseek-v4.1-flash", "glm-5.3", "opencode"] {
             let refused = models.kinds(asked, name).unwrap_err();
             let says = format!("the model {name} is not registered on this server");
             assert!(
@@ -606,7 +664,7 @@ async fn second_review(database: &PgPool) -> Taken {
     looked(database, vec![place("a.rs"), place("b.rs"), place("c.rs")]).await;
     let first = next(database, None).await.unwrap();
     answer(database, &first, Answer::Outcomes(vec![right(), right(), wrong()])).await.unwrap();
-    next(database, None).await.unwrap()
+    second(database).await.unwrap()
 }
 
 #[sqlx::test]

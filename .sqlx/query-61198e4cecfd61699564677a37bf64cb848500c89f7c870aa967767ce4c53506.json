@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = ANY($5) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token, result",
+  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = ANY($5) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND ($6::JSONB IS NULL OR NOT data @> $6)\n                   AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token, result",
   "describe": {
     "columns": [
       {
@@ -87,7 +87,8 @@
         "Text",
         "Float8",
         "Text",
-        "TextArray"
+        "TextArray",
+        "Jsonb"
       ]
     },
     "nullable": [
@@ -100,5 +101,5 @@
       true
     ]
   },
-  "hash": "44c321ddb5ff70fccf026119a1b2e8bb5a8de883de5cf83a0eab088cbba53590"
+  "hash": "61198e4cecfd61699564677a37bf64cb848500c89f7c870aa967767ce4c53506"
 }

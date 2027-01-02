@@ -57,7 +57,7 @@ services:
       # The models that can do each kind of task, with commas between them. A model that is in no list gets no task.
       HINT_MODELS: iceman-contributor-free, beam-contributor
       SUSPECT_MODELS: deepseek-v4.1-flash-1214
-      REVIEW_MODELS: deepseek-v4.1-flash-1214
+      REVIEW_MODELS: deepseek-v4.1-flash-1214, glm-5.3-flash
       DECIDE_MODELS: glm-5.4
 
 configs:

@@ -10,7 +10,7 @@
 //! | --- | --- | --- |
 //! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports, and the open reports become a `review` job |
 //! | `hint`: one more look | `take`, for each model that asks and did not look | Its places become initial reports, which wait for the review after the `suspect` look. After that look, the new places have a review of their own |
-//! | `review` | The end of a look | The first one adds a second one, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
+//! | `review` | The end of a look | The first one adds a second one, for another model, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
 //! | `decide` | The end of a second review | Each report is right, wrong or closed |
 //!
 //! `models.rs` says which model can do which one.
@@ -25,7 +25,7 @@ use std::mem::discriminant;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use job_queue::view::{Filter, State, counts};
+use job_queue::view::{Filter, State, counts, jobs};
 use job_queue::{Job, NewJob};
 use repolice_core::{Check, Checks};
 use schemars::JsonSchema;
@@ -160,6 +160,9 @@ pub struct Task {
     /// Of a second review and of a decide task: what each review before it says, in the order of the reports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<Vec<Outcome>>,
+    /// Of a second review: the model of the first one. `take` never gives the task to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_by: Option<String>,
     /// The model that does the task, as `model_name` writes it. `take` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -447,7 +450,8 @@ async fn look(
         before.into_iter().rfind(|last| last.check != check).map(|last| last.commit)
     };
     let model = Some(model.to_owned());
-    let task = Task { commit, check, reports: vec![], before: vec![], model, base };
+    let task =
+        Task { commit, check, reports: vec![], before: vec![], reviewed_by: None, model, base };
     // The same model can look again at the same hashes, for example after it stopped. So the key has the time.
     Ok(Some(task.job(kind, Utc::now().timestamp_micros())?))
 }
@@ -466,7 +470,10 @@ pub async fn take(
         Some(kind) => look(db, repository, *kind, model).await,
         None => Ok(None),
     };
-    let job = job_queue::take(&mut change, repository, &names, person, LOCK, source).await?;
+    // The same model makes the same mistake again, so it does not do the second review of its own one.
+    let not = json!({ "reviewed_by": model });
+    let job = job_queue::take(&mut change, repository, &names, Some(&not), person, LOCK, source);
+    let job = job.await?;
     let Some(job) = job else {
         // `take` ended the tasks whose lock ended.
         change.commit().await?;
@@ -520,6 +527,8 @@ pub struct Ended {
 pub struct Left {
     /// The checks that wait for a `suspect` look, which moves them to their reviews.
     pub wait: usize,
+    /// The second reviews that wait, and whose first one is of this model.
+    pub second_reviews: usize,
     /// All the numbers, for an AI of one model: the only thing that says if the queue is empty.
     pub line: String,
 }
@@ -539,19 +548,32 @@ pub async fn left(
     let can_hint =
         |row: &&Row| row.can_hint(model, &running) && row.failures(&failed) < MOST_FAILURES;
     let hints = rows.iter().filter(can_hint).count();
-    let mut line = format!("suspect {wait} wait, {run} run");
-    for kind in [Kind::Review, Kind::Decide] {
-        let name = kind.name();
-        let filter =
-            Filter { queue: Some(repository.to_owned()), name: Some(name.to_owned()), find: None };
-        let counts = counts(db, &filter).await?;
-        let of = |state| counts.iter().find(|(it, _)| *it == state).map_or(0, |(_, count)| *count);
-        line += &format!("; {name} {} wait, {} run", of(State::Waiting), of(State::Active));
-    }
-    if models.can(Kind::Hint, model) {
-        line += &format!("; this model can give a hint for {hints} checks");
-    }
-    Ok(Left { wait, line })
+    let of = |kind: Kind| {
+        let (queue, name) = (Some(repository.to_owned()), Some(kind.name().to_owned()));
+        Filter { queue, name, find: None }
+    };
+    let count = async |db: &mut PgConnection, kind: Kind, state: State| {
+        let counts = counts(db, &of(kind)).await?;
+        let count = counts.iter().find(|(it, _)| *it == state).map_or(0, |(_, count)| *count);
+        Ok::<_, Failure>(count)
+    };
+    let reviews = jobs(db, &of(Kind::Review), Some(State::Waiting), 0, i64::MAX).await?;
+    let second_reviews = reviews.iter().filter(|job| job.data["reviewed_by"] == model).count();
+    let others = if models.can(Kind::Review, model) { second_reviews } else { reviews.len() };
+    let others = if others == 0 { String::new() } else { format!(" ({others} for another model)") };
+    let line = format!(
+        "suspect {wait} wait, {run} run; review {} wait{others}, {} run; decide {} wait, {} run",
+        reviews.len(),
+        count(db, Kind::Review, State::Active).await?,
+        count(db, Kind::Decide, State::Waiting).await?,
+        count(db, Kind::Decide, State::Active).await?,
+    );
+    let line = if models.can(Kind::Hint, model) {
+        format!("{line}; this model can give a hint for {hints} checks")
+    } else {
+        line
+    };
+    Ok(Left { wait, second_reviews, line })
 }
 
 /// Saves the answer of a task and says so, or says why it is refused.
@@ -664,7 +686,15 @@ async fn looked(
     };
     if !reports.is_empty() {
         let (commit, check) = (row.commit, row.check);
-        let review = Task { commit, check, reports, before: vec![], model: None, base: None };
+        let review = Task {
+            commit,
+            check,
+            reports,
+            before: vec![],
+            reviewed_by: None,
+            model: None,
+            base: None,
+        };
         add_after(db, job, Kind::Review, &review).await?;
     }
     Ok(counts)
@@ -744,7 +774,8 @@ async fn reviewed(
     }
     let kind = Kind::of(&job.name)?;
     if kind == Kind::Review && task.before.is_empty() {
-        let second = Task { before: vec![outcomes.to_vec()], model: None, ..task };
+        let (before, reviewed_by) = (vec![outcomes.to_vec()], task.model.clone());
+        let second = Task { before, reviewed_by, model: None, ..task };
         add_after(db, job, Kind::Review, &second).await?;
         return Ok(true);
     }
@@ -761,7 +792,8 @@ async fn reviewed(
         }
     }
     if !reports.is_empty() {
-        let decide = Task { reports, before: vec![one, two], model: None, ..task };
+        let decide =
+            Task { reports, before: vec![one, two], reviewed_by: None, model: None, ..task };
         add_after(db, job, Kind::Decide, &decide).await?;
     }
     Ok(true)

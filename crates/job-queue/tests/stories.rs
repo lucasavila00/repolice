@@ -18,7 +18,7 @@ fn job(name: &str, key: &str, priority: i32) -> NewJob {
 async fn next(db: &PgPool, name: Option<&str>, lock: Duration) -> Option<(String, String)> {
     let names = name.map_or(vec!["mail", "call"], |name| vec![name]);
     let db = &mut db.acquire().await.unwrap();
-    let job = take(db, "q", &names, "ana", lock, no_source).await.unwrap()?;
+    let job = take(db, "q", &names, None, "ana", lock, no_source).await.unwrap()?;
     Some((job.data["of"].as_str().unwrap().to_owned(), job.lock_token.unwrap()))
 }
 
@@ -35,7 +35,7 @@ async fn a_job_is_added_one_time_and_ends_one_time(pool: PgPool) {
     let new = [job("mail", "a", 0), job("mail", "b", 0), job("mail", "b", 0), job("call", "c", 1)];
     assert_eq!(add(db, "q", &new).await.unwrap(), 3);
     assert_eq!(add(db, "q", &new).await.unwrap(), 0);
-    assert!(take(db, "other", &["mail"], "ana", HOUR, no_source).await.unwrap().is_none());
+    assert!(take(db, "other", &["mail"], None, "ana", HOUR, no_source).await.unwrap().is_none());
 
     assert_eq!(next(&pool, Some("mail"), HOUR).await.unwrap().0, "a");
     let (of, token) = next(&pool, None, HOUR).await.unwrap();
@@ -147,6 +147,19 @@ async fn jobs_are_found_by_a_part_of_their_data(pool: PgPool) {
     assert_eq!(ended.iter().map(|job| job.id).collect::<Vec<_>>(), [ids[1]]);
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_worker_can_leave_a_job_for_another_one(pool: PgPool) {
+    migrate(&pool).await.unwrap();
+    let db = &mut pool.acquire().await.unwrap();
+    add(db, "q", &[job("mail", "a", 1), job("mail", "b", 0)]).await.unwrap();
+    let (a, b) = (json!({ "of": "a" }), json!({ "of": "b" }));
+    let job = take(db, "q", &["mail"], Some(&a), "ana", HOUR, no_source).await.unwrap().unwrap();
+    assert_eq!(job.data["of"], "b");
+    assert!(take(db, "q", &["mail"], Some(&a), "ana", HOUR, no_source).await.unwrap().is_none());
+    let job = take(db, "q", &["mail"], Some(&b), "ben", HOUR, no_source).await.unwrap().unwrap();
+    assert_eq!(job.data["of"], "a");
+}
+
 /// Asks with a source that gives the job `key`, which a worker can take one time: the data of the job, and if the source was asked.
 async fn ask(pool: &PgPool, key: &str, lock: Duration) -> (Option<String>, bool) {
     let mut is_asked = false;
@@ -155,7 +168,7 @@ async fn ask(pool: &PgPool, key: &str, lock: Duration) -> (Option<String>, bool)
         Ok::<_, sqlx::Error>(Some(NewJob { most_attempts: 1, ..job("search", key, 0) }))
     };
     let db = &mut pool.acquire().await.unwrap();
-    let job = take(db, "q", &["mail", "search"], "ana", lock, source).await.unwrap();
+    let job = take(db, "q", &["mail", "search"], None, "ana", lock, source).await.unwrap();
     (job.map(|job| job.data["of"].as_str().unwrap().to_owned()), is_asked)
 }
 
@@ -260,7 +273,7 @@ async fn a_queue_can_stop_and_its_worker_can_end_its_job(pool: PgPool) {
     assert!(complete(db, &token, &json!(1)).await.unwrap());
     add(db, "q", &[job("mail", "e", 0)]).await.unwrap();
     assert!(next(&pool, None, HOUR).await.is_none());
-    assert!(take(db, "other", &["mail"], "ana", HOUR, no_source).await.unwrap().is_some());
+    assert!(take(db, "other", &["mail"], None, "ana", HOUR, no_source).await.unwrap().is_some());
 
     // The pause of the group stays.
     resume_queue(db, "q").await.unwrap();
