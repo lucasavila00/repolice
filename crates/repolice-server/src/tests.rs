@@ -152,6 +152,11 @@ async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
     take(database, SHOP, &kinds, ONE, ANA).await.unwrap().into_iter().next()
 }
 
+/// All the reviews that one `take` gives.
+async fn reviews(database: &PgPool) -> Vec<Taken> {
+    take(database, SHOP, &[Kind::Review], ONE, ANA).await.unwrap()
+}
+
 /// The next review of the other model.
 async fn second(database: &PgPool) -> Option<Taken> {
     take(database, SHOP, &[Kind::Review], FOUR, ANA).await.unwrap().into_iter().next()
@@ -797,7 +802,7 @@ async fn a_look_adds_a_review_only_for_the_reports_that_are_in_none(database: Pg
     // The review waits, the package changes, and a look ends.
     push(&database, SHOP, "c2", &list("2")).await.unwrap();
     looked(&database, vec![place("a.rs"), place("b.rs")]).await;
-    let (one, two) = (next(&database, None).await.unwrap(), next(&database, None).await.unwrap());
+    let [one, two] = reviews(&database).await.try_into().ok().unwrap();
     assert_eq!((&*one.task.commit, files(&one)), ("c2", vec!["a.rs"]));
     assert_eq!((&*two.task.commit, files(&two)), ("c2", vec!["b.rs"]));
     assert!(next(&database, None).await.is_none());
@@ -1091,7 +1096,7 @@ async fn an_old_answer_after_the_newer_one_has_a_review_of_its_own(database: PgP
     answer(&database, &old, found(vec![place("a.rs"), place("b.rs")])).await.unwrap();
 
     // The review of the newer look stays. The other one has only the new report, on the new code.
-    let (one, two) = (next(&database, None).await.unwrap(), next(&database, None).await.unwrap());
+    let [one, two] = reviews(&database).await.try_into().ok().unwrap();
     assert_eq!((&*one.task.commit, files(&one)), ("c2", vec!["a.rs"]));
     assert_eq!((&*two.task.commit, files(&two)), ("c2", vec!["b.rs"]));
     agree(&database, &one, vec![right()]).await;
