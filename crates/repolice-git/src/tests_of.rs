@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::path::{Component, Path};
 
+use proc_macro2::Span;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
@@ -44,6 +45,12 @@ pub fn without_tests(text: &str) -> Option<String> {
 /// The places of the inline tests in the text, in its order.
 struct Tests(Vec<Range<usize>>);
 
+impl Tests {
+    fn add(&mut self, item: Span) {
+        self.0.push(item.byte_range());
+    }
+}
+
 impl<'ast> Visit<'ast> for Tests {
     fn visit_item(&mut self, item: &'ast Item) {
         let attributes = match item {
@@ -61,7 +68,7 @@ impl<'ast> Visit<'ast> for Tests {
             _ => return,
         };
         if is_only_for_tests(attributes) {
-            self.0.push(item.span().byte_range());
+            self.add(item.span());
         } else {
             visit::visit_item(self, item);
         }
@@ -69,7 +76,7 @@ impl<'ast> Visit<'ast> for Tests {
 
     fn visit_impl_item_fn(&mut self, item: &'ast ImplItemFn) {
         if is_only_for_tests(&item.attrs) {
-            self.0.push(item.span().byte_range());
+            self.add(item.span());
         } else {
             visit::visit_impl_item_fn(self, item);
         }
