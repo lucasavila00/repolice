@@ -1176,6 +1176,104 @@ async fn each_call_is_in_the_log_with_no_secret(database: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_ai_reads_the_reports_of_one_package_at_a_time(database: PgPool) {
+    tables(&database).await;
+    let checks = ["few", "many", "none", "waits"].map(|package| check("no-panic", package, "1"));
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let add = async |package: &str, rule: &str, count: i32, size: i32, is_right: bool| {
+        let sql = "INSERT INTO reports (repository, rule, package, file, code, sentence, fact, state, why, reviewed_at)
+            SELECT $1, $2, $3, concat(at % 7, '.rs'), 'x', 'y', repeat('z', $5), CASE WHEN $6 THEN 'right' ELSE 'initial' END,
+                CASE WHEN $6 THEN 'w' END, CASE WHEN $6 THEN now() END
+              FROM generate_series(1, $4) AS at";
+        let added = sqlx::query(sql).bind(SHOP).bind(rule).bind(package);
+        added.bind(count).bind(size).bind(is_right).execute(&database).await.unwrap();
+    };
+    add("few", "no-panic", 1, 10, true).await;
+    add("many", "no-panic", 2, 10, true).await;
+    add("many", "a-goal", 58, 1000, true).await;
+    add("many", "a-goal", 2, 10, false).await;
+    add("waits", "a-goal", 1, 10, false).await;
+    let tools = Tools::new(Arc::new(config()), database.clone());
+    let ask = async |input: Value| {
+        let said = call(&tools, "reports", input).await;
+        (said.ending, said.text)
+    };
+
+    let (_, overview) = ask(json!({ "repository": SHOP })).await;
+    assert_eq!(
+        overview,
+        "acme/shop: 61 checked reports are open, in 2 packages. 3 reports wait for a review.\n\n\
+         many: 60 open (a-goal 58, no-panic 2), 2 wait for a review\n\
+         few: 1 open (no-panic 1)\n\n\
+         To read the reports of one package, call reports again with its name in `package`, such as `many`."
+    );
+
+    // Each report is in one part, in the order of the rule, the file and the number.
+    let list = |text: &str| -> Vec<Value> {
+        serde_json::from_str(text.split_once('\n').unwrap().1).unwrap()
+    };
+    let (_, first) = ask(json!({ "repository": SHOP, "package": "many" })).await;
+    let (_, second) = ask(json!({ "repository": SHOP, "package": "many", "page": 2 })).await;
+    assert!(first.starts_with("many: 60 checked reports are open, and 2 reports wait for a review. This is part 1 of 2, with "));
+    assert!(first.contains("with the same `package` and with `page` 2.") && first.len() < 41_000);
+    assert!(second.contains("No part comes after this one."), "{second}");
+    let ids = |reports: &[Value]| -> Vec<i64> {
+        reports.iter().map(|report| report["id"].as_i64().unwrap()).collect()
+    };
+    let given = [list(&first), list(&second)].concat();
+    let sql =
+        "SELECT id FROM reports WHERE package = 'many' AND state = 'right' ORDER BY rule, file, id";
+    let all: Vec<i64> = sqlx::query_scalar(sql).fetch_all(&database).await.unwrap();
+    assert_eq!(ids(&given), all);
+    let fields: Vec<_> = given[0].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(fields.len(), 7, "{fields:?}");
+
+    // A report is never cut.
+    add("few", "a-goal", 1, 50_000, true).await;
+    let (_, large) = ask(json!({ "repository": SHOP, "package": "few" })).await;
+    assert!(large.contains("This is part 1 of 2, with 1 reports."));
+    assert_eq!(list(&large)[0]["fact"].as_str().unwrap().len(), 50_000);
+    let (_, rest) = ask(json!({ "repository": SHOP, "package": "few", "page": 2 })).await;
+    assert_eq!(list(&rest).len(), 1);
+
+    for (input, ending, says) in [
+        (
+            json!({ "repository": SHOP, "package": "many", "page": 3 }),
+            Ending::Refused,
+            "There is no part 3",
+        ),
+        (
+            json!({ "repository": SHOP, "package": "many", "page": 0 }),
+            Ending::Refused,
+            "the first one is 1",
+        ),
+        (json!({ "repository": SHOP, "page": 1 }), Ending::Refused, "there are no parts"),
+        (json!({ "repository": SHOP, "package": "mnay" }), Ending::Refused, "has no package mnay"),
+        (
+            json!({ "repository": "acme/shpo" }),
+            Ending::Refused,
+            "no checks of the repository acme/shpo",
+        ),
+        (
+            json!({ "repository": SHOP, "package": "none" }),
+            Ending::Ok,
+            "No checked report of the package none is open. 0 reports",
+        ),
+        (
+            json!({ "repository": SHOP, "package": "waits" }),
+            Ending::Ok,
+            "package waits is open. 1 reports",
+        ),
+    ] {
+        let said = ask(input).await;
+        assert!(said.0 == ending && said.1.contains(says), "{said:?}");
+    }
+    sqlx::query("DELETE FROM reports WHERE state = 'right'").execute(&database).await.unwrap();
+    let (_, none) = ask(json!({ "repository": SHOP })).await;
+    assert_eq!(none, "No checked report of acme/shop is open. 3 reports wait for a review.");
+}
+
+#[sqlx::test]
 async fn a_large_answer_is_cut_in_the_log(database: PgPool) {
     tables(&database).await;
     let tools = Tools::new(Arc::new(config()), database.clone());

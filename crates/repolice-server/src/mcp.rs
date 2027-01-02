@@ -21,10 +21,12 @@ use sqlx::PgPool;
 
 use crate::activity::{Ending, Started};
 use crate::answer::Failure;
+use crate::checked;
 use crate::checks::{self, Answer, Ended, Kind, Left, Report, Taken, Task};
 use crate::config::Config;
 use crate::models::model_name;
 use crate::push;
+use crate::reports;
 use crate::sign_in::Person;
 
 pub type Service = StreamableHttpService<Tools, NeverSessionManager>;
@@ -40,7 +42,8 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     next subagent when one ends, until the person has what they asked for, or a line starts with NO or REFUSED. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
     To fill the queue: call push, and run the command that it gives. \
-    To see the result, which is the checked reports: call reports. \
+    To see the result, which is the checked reports: call reports with no package, which gives the number for each package, and \
+    then with one package at a time. \
     Before you write or change a rule (repolice/rules/<name>.md), read \
     https://github.com/lucasavila00/repolice/blob/main/docs/writing-rules.md: a naive rule finds nothing.";
 
@@ -94,8 +97,10 @@ struct TakeInput {
 struct ReportsInput {
     /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
-    /// Only the reports of this package: its folder in the repository. With none, all.
+    /// The package whose reports you want: its folder in the repository. With none: the number of reports of each package.
     package: Option<String>,
+    /// The part of the reports of the package. The first one is 1, and the answer says if there is a next one.
+    page: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -159,7 +164,7 @@ impl ServerHandler for Tools {
             ),
             tool::<ReportsInput>(
                 "reports",
-                "Lists the checked reports of a repository that are open: the code breaks the rule, and a review confirmed it. What you do with them is not a part of repolice. Nothing closes a report directly: correct the code, or write in <package>/repolice-judgements.md why the code is right as it is, and the next check closes it.",
+                "Shows the checked reports of a repository that are open: the code breaks the rule, and a review confirmed it. First call it with no package: it gives the number of reports of each package. Then call it with one package at a time: it gives its reports, in parts when they are many. The `id` of a report is its number on the page of repolice. What you do with them is not a part of repolice. Nothing closes a report directly: correct the code, or write in <package>/repolice-judgements.md why the code is right as it is, and the next check closes it.",
             ),
         ]))
     }
@@ -354,18 +359,31 @@ impl Tools {
     }
 
     async fn reports(&self, input: Map<String, Value>) -> Told {
-        let ReportsInput { repository, package } = match read(input) {
+        let ReportsInput { repository, package, page } = match read(input) {
             Ok(input) => input,
             Err(said) => return Ok(said),
         };
-        let (reports, waiting) =
-            checks::checked(&self.database, &repository, package.as_deref()).await?;
-        let list = serde_json::to_string_pretty(&reports)?;
-        let count = reports.len();
-        let text = format!(
-            "{count} checked reports are open. {waiting} initial reports wait for a review.\n{list}"
-        );
-        Ok(Said::new(Ending::Ok, text))
+        let refused = |why: String| Ok(Said::new(Ending::Refused, why));
+        if !checks::is_known(&self.database, &repository, None).await? {
+            return refused(format!("repolice has no checks of the repository {repository}."));
+        }
+        let Some(package) = package else {
+            if page.is_some() {
+                return refused(
+                    "With no `package`, there are no parts: leave out `page`.".to_owned(),
+                );
+            }
+            let sums = reports::sums(&self.database, Some(&repository), None).await?;
+            return Ok(Said::new(Ending::Ok, checked::overview(&repository, &sums)));
+        };
+        let (open, waiting) = checks::checked(&self.database, &repository, Some(&package)).await?;
+        if open.is_empty() && !checks::is_known(&self.database, &repository, Some(&package)).await?
+        {
+            return refused(format!(
+                "{repository} has no package {package}. To see the packages that have open reports, call reports with no `package`."
+            ));
+        }
+        Ok(Said::of(checked::part(&package, &open, waiting, page.unwrap_or(1))?))
     }
 }
 
