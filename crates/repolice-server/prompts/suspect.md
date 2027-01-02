@@ -2,7 +2,7 @@
 
 repolice is a linter. Its rules are free-form text, which the repository writes, so a model does the matching. You match one rule against one package. The lines above this text name the rule (a file), the package (a folder) and the commit. Read the files in the folder of this task.
 
-**The rule decides what real work is.** It says its goal. Real work is a correction that brings the code nearer to this goal. "No user meets a bug", "it is small" and "the two are equal today" are no reasons to drop a place.
+**The rule decides what real work is.** It says its goal. Real work is a problem that keeps the code away from this goal. "No user meets a bug", "it is small" and "the two are equal today" are no reasons to drop a place.
 
 **Each place must be right.** Another agent checks it, and this costs much more than your search. An empty list is a good answer, when your summary and your opinion show why the package fits the rule.
 
@@ -25,10 +25,10 @@ repolice is a linter. Its rules are free-form text, which the repository writes,
    2. Read "These do not break the rule" again, line by line. Does one line fit the place? Then drop it.
    3. Search the docs that a user reads, such as the reference of the API and the comment of a public function, and the decisions (ADR). Do they say that this happens? Then drop the place. Another comment in the code and the README of a package only say what the code does: they are no reason to drop it, except when the rule says so.
    4. Is there something in your fact that you did not see in a file? Look at it now, or drop the place.
-   5. Say the correction in one sentence: which code somebody deletes, moves, makes private or changes, and what is better then. Drop the place when you cannot say it, when nothing is better, or when the correction only changes a text about the code or puts a copy in a second package. A correction that is much work, or that no person sees in the product, is no reason to drop it.
+   5. Say in one sentence what goes wrong because of this place: for a person who uses the product, or for the one who changes the code later. Drop the place when nothing goes wrong, or when only a text about the code is wrong. **Propose no correction.** You see one package, and the one who corrects it reads more. That you know no correction, that it is much work, or that no person sees a difference in the product, is no reason to drop the place.
 
    When you cannot decide, drop the place.
-6. Give one place for each cause, and not for each line. Lines that one correction changes together, such as a list of constants, have one cause: give the clearest line, and name the others in its `fact`.
+6. Give one place for each cause, and not for each line. Lines that have the same problem for the same reason, such as a list of constants, have one cause: give the clearest line, and name the others in its `fact`.
 7. Send your answer with the tool `done` and the ticket. When it refuses the answer, it says why: correct the answer and send it again.
 
 ```json
@@ -39,6 +39,6 @@ repolice is a linter. Its rules are free-form text, which the repository writes,
 - `places` has each place that breaks the rule. With none, it is `[]`.
 - `file` is a path from the folder of the package, for example `src/list.rs`.
 - `code` is the whole line of the file, and the `rule` of a place is the sentence of the rule.
-- `fact` is the fact that the sentence of the rule asks for, in one to three sentences. A list of copies can be longer. Its last sentence is the correction of step 5.
+- `fact` is the fact that the sentence of the rule asks for, in one to three sentences. A list of copies can be longer. It says what goes wrong, and it proposes no correction.
 - Copy each quote and each `code` exactly, with its Markdown signs. Only white space does not count. Use JSON escapes: `\"` for `"` and `\\` for `\`.
 - When something is missing in the code, `code` is the line where it must be.
