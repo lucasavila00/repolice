@@ -1,7 +1,7 @@
-// The verdicts of a report: their words, their colours and their sums.
+// The verdicts and the levels of a report: their words, their colours and their sums.
 import { Badge, ChartPalette } from "@cloudflare/kumo";
 
-import type { Sum, Verdict } from "../contract.ts";
+import type { Level, Sum, Verdict } from "../contract.ts";
 
 /** Each verdict, in the order of the page. */
 export const VERDICTS: readonly Verdict[] = ["right", "initial", "closed", "wrong"];
@@ -22,6 +22,16 @@ export function VerdictBadge({ verdict }: { readonly verdict: Verdict }) {
     </Badge>
   );
 }
+
+const LEVELS: Readonly<Record<Level, readonly [word: string, text: string]>> = {
+  user: ["User", "A person gets a wrong result today, or a text that does not help them."],
+  conflict: ["Conflict", "Two places can give different results today, or a text says a thing that is not true."],
+  later: ["Later", "Nothing is wrong today. It goes wrong only when somebody changes the code."],
+};
+
+/** The level of a checked report: its name, and what it says. */
+export const levelWords = (level: Level | null | undefined): readonly [word: string, text: string] =>
+  level == null ? ["Not known yet", "The next review gives the level."] : LEVELS[level];
 
 const COLORS: Readonly<Record<Verdict, (isDark: boolean) => string>> = {
   right: (isDark) => ChartPalette.categorical(0, isDark),

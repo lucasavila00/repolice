@@ -9,7 +9,7 @@ import { moment } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Finding } from "../contract.ts";
-import { VerdictBadge } from "./verdict.tsx";
+import { VerdictBadge, levelWords } from "./verdict.tsx";
 
 /** A file of the newest main branch: the line can be at another place now. */
 const github = (repository: string, path: string): string =>
@@ -86,6 +86,7 @@ export function Report({
           </a>
         </Part>
         <Part title="The review">{why == null ? "No review looked at it." : <CodeText text={why} />}</Part>
+        {verdict === "right" && <Part title="The level">{levelWords(report.level).join(": ")}</Part>}
         <span className="text-[13px] text-kumo-subtle">
           Found {moment(report.foundAt)}
           {report.reviewedAt != null && `, reviewed ${moment(report.reviewedAt)}`}

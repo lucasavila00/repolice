@@ -7,7 +7,7 @@ import { thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Find, List, ReportRow, Sum, Verdict } from "../contract.ts";
-import { type Counts, VERDICTS, VerdictBadge, counts, open, word } from "./verdict.tsx";
+import { type Counts, VERDICTS, VerdictBadge, counts, levelWords, open, word } from "./verdict.tsx";
 
 const isSet = (text: string | null | undefined): text is string => text != null && text !== "";
 
@@ -100,10 +100,16 @@ function Finding({
   capabilities,
   row,
 }: { readonly capabilities: Capabilities<AppInertia> } & { readonly row: ReportRow }) {
+  const [level, levelText] = levelWords(row.level);
   return (
     <li className="flex items-start gap-4 border-t border-kumo-line px-4 py-3 upto640:flex-col upto640:gap-2">
-      <span className="w-28 flex-none">
+      <span className="flex w-28 flex-none flex-col items-start gap-1 upto640:w-auto upto640:flex-row upto640:items-center">
         <VerdictBadge verdict={row.verdict} />
+        {row.verdict === "right" && (
+          <span title={levelText} className="text-[13px] text-kumo-subtle">
+            {level}
+          </span>
+        )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <InertiaLink

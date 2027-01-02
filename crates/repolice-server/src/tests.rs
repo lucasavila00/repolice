@@ -19,7 +19,7 @@ use crate::config::{Config, Origin};
 use crate::mcp::{Said, Tools, no_task, told};
 use crate::models::{Models, list, model_name, reviewers};
 use crate::push::{self, Key};
-use crate::reports::{self, Find, Verdict};
+use crate::reports::{self, Find, LEVELS, Level, Verdict};
 use crate::sealed::{Use, seal_value};
 use crate::server::{Server, router};
 use crate::sign_in::Person;
@@ -69,7 +69,11 @@ fn place(file: &str) -> Place {
 }
 
 fn right() -> Outcome {
-    Outcome::Right("`render` calls it with an empty list.".to_owned())
+    right_at(Level::Later)
+}
+
+fn right_at(level: Level) -> Outcome {
+    Outcome::Right("`render` calls it with an empty list.".to_owned(), Some(level))
 }
 
 fn wrong() -> Outcome {
@@ -311,12 +315,134 @@ async fn a_strong_model_decides_only_what_two_reviews_do_not_agree_on(database: 
     assert_eq!((decide.kind, files(&decide)), (Kind::Decide, vec!["b.rs"]));
     assert!(matches!(
         decide.task.before.iter().map(Vec::as_slice).collect::<Vec<_>>()[..],
-        [[Outcome::Right(_)], [Outcome::Wrong(_)]]
+        [[Outcome::Right(..)], [Outcome::Wrong(_)]]
     ));
     answer(&database, &decide, Answer::Outcomes(vec![right()])).await.unwrap();
     let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
     assert_eq!((open.len(), waiting), (2, 0));
     assert!(next(&database, None).await.is_none());
+}
+
+#[sqlx::test]
+async fn the_reports_where_a_person_gets_a_wrong_result_are_first(database: PgPool) {
+    tables(&database).await;
+    let checks = ["cart", "list"].map(|package| check("no-panic", package, "1"));
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let right = |why: &str, level| Outcome::Right(why.to_owned(), Some(level));
+    looked(&database, vec![place("z.rs")]).await;
+    let cart = next(&database, Some(Kind::Review)).await.unwrap();
+    assert_eq!(cart.task.check.package, "cart");
+    agree(&database, &cart, vec![right("w", Level::Conflict)]).await;
+
+    looked(&database, ["a.rs", "b.rs", "c.rs", "d.rs"].map(place).to_vec()).await;
+    let first = next(&database, Some(Kind::Review)).await.unwrap();
+    let one = vec![
+        right("one", Level::Later),
+        right("one", Level::User),
+        right("one", Level::Conflict),
+        right("one", Level::User),
+    ];
+    answer(&database, &first, Answer::Outcomes(one)).await.unwrap();
+    let two = vec![
+        right("two", Level::Conflict),
+        right("two", Level::Later),
+        right("two", Level::Conflict),
+        wrong(),
+    ];
+    let second = second(&database).await.unwrap();
+    answer(&database, &second, Answer::Outcomes(two)).await.unwrap();
+
+    // Another level is no disagreement: the higher one counts, with its reason.
+    let decide = next(&database, None).await.unwrap();
+    assert_eq!((decide.kind, files(&decide)), (Kind::Decide, vec!["d.rs"]));
+    let seen = async || {
+        let list = reports::list(&database, &Find::default()).await.unwrap();
+        list.rows.into_iter().map(|row| (row.file, row.level)).collect::<Vec<_>>()
+    };
+    let row = |file: &str, level| (file.to_owned(), level);
+    let (user, conflict) = (Some(Level::User), Some(Level::Conflict));
+    // The package with the most of the first level is first.
+    assert_eq!(
+        seen().await,
+        [
+            row("b.rs", user),
+            row("a.rs", conflict),
+            row("c.rs", conflict),
+            row("d.rs", None),
+            row("z.rs", conflict)
+        ]
+    );
+    let (open, _) = checked(&database, SHOP, Some("list")).await.unwrap();
+    let whys: Vec<_> = open.iter().map(|report| report.why.as_deref().unwrap()).collect();
+    assert_eq!(whys, ["one", "two", "two"]);
+
+    // The strong model gives the level itself.
+    let outcomes = Answer::Outcomes(vec![right("three", Level::Later)]);
+    answer(&database, &decide, outcomes).await.unwrap();
+    assert_eq!(seen().await[3], row("d.rs", Some(Level::Later)));
+
+    // A report whose level is not known is the last checked one. A closed report has no level.
+    sqlx::query("UPDATE reports SET level = NULL WHERE file = 'b.rs'")
+        .execute(&database)
+        .await
+        .unwrap();
+    let order: Vec<_> = seen().await.into_iter().map(|(file, _)| file).collect();
+    assert_eq!(order, ["a.rs", "c.rs", "d.rs", "b.rs", "z.rs"]);
+    push(&database, SHOP, "c2", &checks[..1]).await.unwrap();
+    assert_eq!(seen().await, [row("z.rs", conflict)]);
+}
+
+#[sqlx::test]
+async fn a_right_outcome_needs_a_level(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    looked(&database, vec![place("a.rs"), place("b.rs")]).await;
+    let read = |outcomes: Value| {
+        serde_json::from_value::<Answer>(json!({ "outcomes": outcomes }))
+            .map_err(|error| error.to_string())
+    };
+    let first = next(&database, None).await.unwrap();
+    // The form of before the levels.
+    let old = read(json!([{ "wrong": "x" }, { "right": "y" }])).unwrap();
+    let refused = answer(&database, &first, old).await.unwrap_err();
+    assert!(refused.starts_with("The outcome 2 is `right` and has no `level`."), "{refused}");
+    assert!(refused.contains("`conflict`: two places"), "{refused}");
+    for (outcome, says) in [
+        (json!({ "right": "x", "level": "high" }), "expected one of `user`, `conflict`, `later`"),
+        (json!({ "wrong": "x", "level": "later" }), "only `right` has a `level`"),
+        (
+            json!({ "right": "x", "closed": "y", "level": "later" }),
+            "one of `right`, `wrong` and `closed`",
+        ),
+        (json!({}), "one of `right`, `wrong` and `closed`"),
+    ] {
+        let error = read(json!([outcome])).unwrap_err();
+        assert!(error.contains(says), "{error}");
+    }
+    let new = json!([{ "right": "x", "level": "user" }, { "right": "y", "level": "later" }]);
+    let Answer::Outcomes(new) = read(new).unwrap() else { unreachable!() };
+    assert_eq!(
+        new,
+        [
+            Outcome::Right("x".to_owned(), Some(Level::User)),
+            Outcome::Right("y".to_owned(), Some(Level::Later))
+        ]
+    );
+    answer(&database, &first, Answer::Outcomes(new)).await.unwrap();
+
+    // A first review that the queue has from before the levels.
+    let old = "UPDATE jobs SET data = jsonb_set(data, '{before}', '[[{\"right\": \"x\"}, {\"right\": \"y\"}]]') WHERE finished_at IS NULL";
+    sqlx::query(old).execute(&database).await.unwrap();
+    let second = second(&database).await.unwrap();
+    assert_eq!(second.task.before[0][0], Outcome::Right("x".to_owned(), None));
+    let outcomes = vec![right_at(Level::Conflict), wrong()];
+    answer(&database, &second, Answer::Outcomes(outcomes)).await.unwrap();
+    let (open, _) = checked(&database, SHOP, None).await.unwrap();
+    assert_eq!((open.len(), open[0].level), (1, Some(Level::Conflict)));
+    // The two reviews of the other report are in the `decide` task.
+    let decide = next(&database, None).await.unwrap();
+    assert_eq!((decide.kind, files(&decide)), (Kind::Decide, vec!["b.rs"]));
+    told(SHOP, &decide).unwrap();
 }
 
 #[sqlx::test]
@@ -1417,6 +1543,14 @@ async fn an_ai_reads_the_reports_of_one_package_at_a_time(database: PgPool) {
     add("many", "a-goal", 58, 1000, true).await;
     add("many", "a-goal", 2, 10, false).await;
     add("waits", "a-goal", 1, 10, false).await;
+    for (package, level, from, count) in
+        [("few", "user", 0, 1), ("many", "conflict", 0, 3), ("many", "later", 3, 2)]
+    {
+        let sql = "UPDATE reports SET level = $2 WHERE id IN (
+            SELECT id FROM reports WHERE package = $1 AND state = 'right' ORDER BY id OFFSET $3 LIMIT $4)";
+        let set = sqlx::query(sql).bind(package).bind(level).bind(from).bind(count);
+        set.execute(&database).await.unwrap();
+    }
     let tools = Tools::new(Arc::new(config()), database.clone());
     let ask = async |input: Value| {
         let said = call(&tools, "reports", input).await;
@@ -1426,13 +1560,16 @@ async fn an_ai_reads_the_reports_of_one_package_at_a_time(database: PgPool) {
     let (_, overview) = ask(json!({ "repository": SHOP })).await;
     assert_eq!(
         overview,
-        "acme/shop: 61 checked reports are open, in 2 packages. 3 reports wait for a review.\n\n\
-         many: 60 open (a-goal 58, no-panic 2), 2 wait for a review\n\
-         few: 1 open (no-panic 1)\n\n\
-         To read the reports of one package, call reports again with its name in `package`, such as `many`."
+        format!(
+            "acme/shop: 61 checked reports are open, in 2 packages. 3 reports wait for a review.\n\
+             The most important ones are first. Their levels: {LEVELS}\n\n\
+             few: 1 open: user 1 (no-panic 1)\n\
+             many: 60 open: conflict 3, later 2, not known yet 55 (a-goal 58, no-panic 2), 2 wait for a review\n\n\
+             To read the reports of one package, call reports again with its name in `package`, such as `few`."
+        )
     );
 
-    // Each report is in one part, in the order of the rule, the file and the number.
+    // Each report is in one part, in the order of the level, the rule, the file and the number.
     let list = |text: &str| -> Vec<Value> {
         serde_json::from_str(text.split_once('\n').unwrap().1).unwrap()
     };
@@ -1445,20 +1582,23 @@ async fn an_ai_reads_the_reports_of_one_package_at_a_time(database: PgPool) {
         reports.iter().map(|report| report["id"].as_i64().unwrap()).collect()
     };
     let given = [list(&first), list(&second)].concat();
-    let sql =
-        "SELECT id FROM reports WHERE package = 'many' AND state = 'right' ORDER BY rule, file, id";
+    let levels: Vec<_> = given.iter().map(|report| report["level"].as_str()).collect();
+    assert_eq!(levels[..5], [[Some("conflict"); 3].as_slice(), &[Some("later"); 2]].concat());
+    assert!(levels[5..].iter().all(Option::is_none), "{levels:?}");
+    let sql = "SELECT id FROM reports WHERE package = 'many' AND state = 'right'
+                 ORDER BY level = 'conflict' DESC NULLS LAST, rule, file, id";
     let all: Vec<i64> = sqlx::query_scalar(sql).fetch_all(&database).await.unwrap();
     assert_eq!(ids(&given), all);
     let fields: Vec<_> = given[0].as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(fields.len(), 7, "{fields:?}");
+    assert_eq!(fields.len(), 8, "{fields:?}");
 
     // A report is never cut.
     add("few", "a-goal", 1, 50_000, true).await;
-    let (_, large) = ask(json!({ "repository": SHOP, "package": "few" })).await;
-    assert!(large.contains("This is part 1 of 2, with 1 reports."));
+    let (_, large) = ask(json!({ "repository": SHOP, "package": "few", "page": 2 })).await;
+    assert!(large.contains("This is part 2 of 2, with 1 reports."));
     assert_eq!(list(&large)[0]["fact"].as_str().unwrap().len(), 50_000);
-    let (_, rest) = ask(json!({ "repository": SHOP, "package": "few", "page": 2 })).await;
-    assert_eq!(list(&rest).len(), 1);
+    let (_, first) = ask(json!({ "repository": SHOP, "package": "few" })).await;
+    assert_eq!((list(&first).len(), &list(&first)[0]["level"]), (1, &json!("user")));
 
     for (input, ending, says) in [
         (
