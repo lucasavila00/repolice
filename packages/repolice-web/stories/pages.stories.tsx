@@ -17,6 +17,11 @@ const aula = "lucasavila00/aula";
 const shared = { email, repositories: REPOSITORIES };
 const of = { repository: aula };
 const MCP = "https://repolice.example.com/mcp";
+const lastPush = {
+  at: "2027-01-02T10:13:12Z",
+  now: "2027-01-02T10:31:40Z",
+  commit: "27a99a5145486431470ccd728c8cc4ca804d43be",
+};
 const open = ["right", "initial"] as const;
 
 const HOME = [
@@ -31,29 +36,34 @@ export const HomeEmpty: Story = {
   render: () => <PageStory page={pages.Home} props={{ email, list: [], sums: [] }} />,
 };
 export const Overview: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, sums: sums(REPORTS), of }} />,
+  render: () => (
+    <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, lastPush, sums: sums(REPORTS), of }} />
+  ),
 };
 /** As many reports as a real repository has. */
 export const OverviewOfManyReports: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, sums: sums(MANY), of }} />,
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, lastPush, sums: sums(MANY), of }} />,
 };
 /** The suspect tasks run, and no review did anything. */
 export const OverviewWithNoReview: Story = {
   render: () => (
     <PageStory
       page={pages.Overview}
-      props={{ ...shared, needLook: 84, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }}
+      props={{ ...shared, needLook: 84, lastPush, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }}
     />
   ),
 };
 /** An install with one repository has no choice in the bar. */
 export const OverviewOfTheOnlyOne: Story = {
   render: () => (
-    <PageStory page={pages.Overview} props={{ email, repositories: [aula], needLook: 0, sums: sums(REPORTS), of }} />
+    <PageStory
+      page={pages.Overview}
+      props={{ email, repositories: [aula], needLook: 0, lastPush, sums: sums(REPORTS), of }}
+    />
   ),
 };
 export const OverviewEmpty: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, sums: [], of }} />,
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, lastPush, sums: [], of }} />,
 };
 export const Reports: Story = {
   render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list(REPORTS, open), find: of }} />,

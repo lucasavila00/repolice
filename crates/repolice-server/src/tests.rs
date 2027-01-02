@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
-use crate::activity::{Call, CallFind, Ending, Show, calls};
+use crate::activity::{Call, CallFind, Ending, Show, calls, last_push};
 use crate::checks::{
     self, Answer, Found, Kind, Left, Outcome, Place, Taken, checked, done, fail, left, release,
     repositories, take,
@@ -1464,6 +1464,10 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
     assert_eq!((rows[1].ending, &*rows[1].said), (Ending::Ok, added.1.trim()));
     assert_eq!(rows[1].input, json!({ "repository": SHOP, "commit": "c1", "checks": 1 }));
     assert!(!log_text(&database).await.contains(path.strip_prefix("/push/").unwrap()));
+    let last =
+        async |repository: &str| last_push(&database, Some(&repository.to_owned())).await.unwrap();
+    assert_eq!(last(SHOP).await.unwrap().commit, "c1");
+    assert!(last("acme/other").await.is_none());
 }
 
 /// The calls in the log, the newest first.

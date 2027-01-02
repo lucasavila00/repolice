@@ -5,9 +5,9 @@ import { InertiaLink } from "aula-inertia/react";
 import type { ReactNode } from "react";
 
 import { Tile } from "../board/tile.tsx";
-import { thousands } from "../board/texts.ts";
+import { ago, moment, thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
-import type { Of, Sum } from "../contract.ts";
+import type { LastPush, Of, Sum } from "../contract.ts";
 import { Breakdown, Legend } from "./breakdown.tsx";
 import { Heatmap } from "./heatmap.tsx";
 import {
@@ -49,6 +49,18 @@ function Group({ title, children }: { readonly title: string; readonly children:
       </Text>
       <div className="grid grid-cols-4 gap-3 upto640:grid-cols-2 upto640:gap-2">{children}</div>
     </section>
+  );
+}
+
+/** When the last push was, and its commit. */
+export function Pushed({ repository, last }: { readonly repository: string; readonly last: LastPush }) {
+  return (
+    <span>
+      Last push: <strong>{ago(last.at, last.now)}</strong> ({moment(last.at)}), commit{" "}
+      <a className="font-mono" href={`https://github.com/${repository}/commit/${last.commit}`}>
+        {last.commit.slice(0, 7)}
+      </a>
+    </span>
   );
 }
 
