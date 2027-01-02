@@ -19,7 +19,7 @@ impl Models {
         Ok(Self {
             hint: read("HINT_MODELS")?,
             suspect: read("SUSPECT_MODELS")?,
-            review: read("REVIEW_MODELS")?,
+            review: reviewers(&variable("REVIEW_MODELS")?)?,
             decide: read("DECIDE_MODELS")?,
         })
     }
@@ -60,6 +60,15 @@ impl Models {
             }
         }
     }
+}
+
+/// The list for `review`. The two reviews of a report are of two different models, so with one model no review ends.
+pub fn reviewers(text: &str) -> Result<Vec<String>, Failure> {
+    let models = list("REVIEW_MODELS", text)?;
+    if models.iter().all(|model| *model == models[0]) {
+        return Err("REVIEW_MODELS has only one model: write two or more, because two different models review each report".into());
+    }
+    Ok(models)
 }
 
 /// Reads a list of models with commas between them. A mistake stops the start, because a wrong name permits nobody.

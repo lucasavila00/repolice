@@ -18,7 +18,8 @@ export const WORKS: readonly { readonly work: Work; readonly name: string; reado
   {
     work: "review",
     name: "3. Review",
-    about: "Says which reports are right, two times. The model must be in the list of the server.",
+    about:
+      "Says which reports are right. Two different models of the list of the server must do it: use it with each one.",
   },
   {
     work: "decide",

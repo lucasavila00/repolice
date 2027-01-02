@@ -82,7 +82,7 @@ struct TakeInput {
     repository: String,
     /// The exact name of the model that you run on, as its provider writes it in the API, with its version. Examples: `deepseek-v4.1-flash-1214`, `claude-opus-5-6`. It decides which tasks you get. The server knows only the models that a person registered, and refuses each other name: then do no task, tell the person, and do not try another name. Write your own model: a subagent can run on another model than the AI that started it. Write no name of a tool or of an agent, such as `opencode`, and no short name, such as `opus`. What comes before a `/` and after a `:` does not count.
     model: String,
-    /// Only tasks of this kind. suspect: find places. hint: find places too. review: check the reports of these places; each one is done two times. decide: the reports on which the two reviews do not agree. With none: the next task of the kinds that your model can do, and a hint when it can do only this.
+    /// Only tasks of this kind. suspect: find places. hint: find places too. review: check the reports of these places; two different models check each one. decide: the reports on which the two reviews do not agree. With none: the next task of the kinds that your model can do, and a hint when it can do only this.
     kind: Option<Kind>,
 }
 
@@ -302,17 +302,28 @@ impl Tools {
 }
 
 /// The answer of `take` when it has no task for this model. That this model can do no more is not the same as an empty queue.
-pub fn no_task(kinds: &[Kind], model: &str, Left { wait, line }: &Left) -> String {
-    let why = if *wait > 0 && kinds.contains(&Kind::Suspect) {
+pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, line }: &Left) -> String {
+    let mut why = Vec::new();
+    if *wait > 0 && kinds.contains(&Kind::Suspect) {
         // Each check that waits is for this model, except those that it failed too often.
-        format!("{model} failed the {wait} checks that wait, so another model must do them.")
-    } else if *wait > 0 && kinds.contains(&Kind::Hint) {
-        format!(
+        why.push(format!(
+            "{model} failed the {wait} checks that wait, so another model must do them."
+        ));
+    }
+    if *wait > 0 && kinds.contains(&Kind::Hint) {
+        why.push(format!(
             "{model} has no more hints to give, but this is not the end of the work: {wait} checks wait for a suspect task."
-        )
-    } else {
-        format!("There is no work for {model} now.")
-    };
+        ));
+    }
+    if *second_reviews > 0 && kinds.contains(&Kind::Review) {
+        why.push(format!(
+            "{second_reviews} reviews wait for another model, because {model} did the first review of them."
+        ));
+    }
+    if why.is_empty() {
+        why.push(format!("There is no work for {model} now."));
+    }
+    let why = why.join(" ");
     let kind = if let [kind] = kinds { kind.name() } else { "open" };
     format!(
         "No {kind} task is there for you. You did no task. Your last message is this line, and nothing more:\n\n\

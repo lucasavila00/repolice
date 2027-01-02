@@ -12,7 +12,7 @@
 //! | --- | --- |
 //! | `migrate` | It makes the tables |
 //! | `add` | It adds jobs. A key that the queue has is not added again |
-//! | `take` | It locks the next job for a worker, of the names that the worker can do. When none waits, it asks the app for a job to make: see below. A lock that ended frees its job, or ends it after its last attempt |
+//! | `take` | It locks the next job for a worker, of the names that the worker can do. It can leave out the jobs whose data has a part that the app gives. When none waits, it asks the app for a job to make: see below. A lock that ended frees its job, or ends it after its last attempt |
 //! | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 //! | `set_data` | It changes the data of a job that a worker has |
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until the number of attempts that it has |
@@ -108,12 +108,14 @@ pub async fn no_source(_: &mut PgConnection) -> sqlx::Result<Option<NewJob>> {
 }
 
 /// Locks the next job for `worker`, for the time `lock`. It is one of `names`, or the one that `source` gives when none of them waits.
+/// A job that waits and whose data contains `not` is for another worker, and stays there.
 ///
 /// The job of `source` needs a key that the queue never had, and a group that is not paused. If not, `take` adds nothing and gives none.
 pub async fn take<E: From<sqlx::Error>>(
     db: &mut PgConnection,
     queue: &str,
     names: &[&str],
+    not: Option<&Value>,
     worker: &str,
     lock: Duration,
     source: impl AsyncFnOnce(&mut PgConnection) -> Result<Option<NewJob>, E>,
@@ -128,6 +130,7 @@ pub async fn take<E: From<sqlx::Error>>(
                SELECT id FROM jobs AS job
                  WHERE queue = $4 AND name = ANY($5) AND finished_at IS NULL
                    AND (locked_until IS NULL OR locked_until <= now())
+                   AND ($6::JSONB IS NULL OR NOT data @> $6)
                    AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)
                    AND NOT EXISTS (
                      SELECT FROM paused_groups AS paused
@@ -139,6 +142,7 @@ pub async fn take<E: From<sqlx::Error>>(
         seconds,
         queue,
         names as &[&str],
+        not,
     )
     .fetch_optional(&mut *db)
     .await?;
