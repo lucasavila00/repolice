@@ -1,4 +1,4 @@
-//! Whole runs with a real git, a fake model and a fake MCP server. They cost nothing.
+//! Whole runs with the real shell, a fake model and a fake MCP server. They cost nothing.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -28,7 +28,7 @@ const KEY: &str = "the-key-of-the-test";
 
 /// A repository with two commits.
 pub struct Repository {
-    folder: PathBuf,
+    pub folder: PathBuf,
     pub first: String,
     pub last: String,
 }
@@ -68,6 +68,8 @@ pub fn repository(temp: &TempDir) -> (Repository, Origin) {
 #[derive(Clone, Default)]
 struct Fake {
     answers: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    /// What `waiting` says. The last one stays.
+    waiting: Arc<Mutex<VecDeque<usize>>>,
     got: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -95,7 +97,8 @@ impl ServerHandler for Fake {
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let tool = |name| Tool::new(name, "From the server.", Map::new());
-        Ok(ListToolsResult::with_all_items(["push", "take", "done", "fail"].map(tool).into()))
+        let tools = ["push", "take", "done", "fail", "waiting"].map(tool);
+        Ok(ListToolsResult::with_all_items(tools.into()))
     }
 
     async fn call_tool(
@@ -103,6 +106,15 @@ impl ServerHandler for Fake {
         call: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if call.name == "waiting" {
+            let asked = json!({ "repository": "a/b", "model": "maker/model" });
+            assert_eq!(json!(call.arguments), asked);
+            let mut waiting = self.waiting.lock().unwrap();
+            let tasks =
+                if waiting.len() > 1 { waiting.pop_front() } else { waiting.front().copied() };
+            let kinds = json!([{ "kind": "other", "tasks": 9 }, { "kind": "x", "tasks": tasks }]);
+            return Ok(CallToolResult::structured(json!({ "kinds": kinds })).into());
+        }
         self.got.lock().unwrap().push(json!([call.name, call.arguments]));
         let (_, said) = self.answers.lock().unwrap().pop_front().expect("one more answer");
         let content = vec![ContentBlock::text(said.as_str().unwrap())];
@@ -125,8 +137,14 @@ fn text(text: &str) -> (u16, Value) {
 }
 
 fn said(message: Value) -> (u16, Value) {
-    let usage = json!({ "total_tokens": 110, "cost": 0.001 });
+    let usage = json!({
+        "prompt_tokens": 100, "completion_tokens": 10, "cost": 0.001, "prompt_tokens_details": { "cached_tokens": 90 },
+    });
     (200, json!({ "choices": [{ "message": message }], "usage": usage }))
+}
+
+fn error(status: u16) -> (u16, Value) {
+    (status, json!({ "error": { "code": status, "message": "no" } }))
 }
 
 struct Ran {
@@ -143,19 +161,29 @@ impl Ran {
     fn last(&self, at: usize) -> &str {
         self.model[at]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap()
     }
+
+    /// How the agent `at` ended.
+    fn ended(&self, at: usize) -> Value {
+        let last = self.sessions[at].lines().last().unwrap();
+        serde_json::from_str::<Value>(last).unwrap()["ended"].take()
+    }
 }
 
-/// Runs the program with these answers of the model and of the server.
+/// Starts at most `tasks` agents, with these numbers of `waiting`, and these answers of the model and of the server.
 async fn run(
-    temp: &TempDir,
-    times: usize,
+    tasks: usize,
     steps: usize,
+    waiting: &[usize],
     model: Vec<(u16, Value)>,
     server: &[&str],
 ) -> Ran {
-    let (_, origin) = repository(temp);
-    let fake =
-        |answers: Vec<_>| Fake { answers: Arc::new(Mutex::new(answers.into())), ..Fake::default() };
+    let temp = tempfile::tempdir().unwrap();
+    let (_, origin) = repository(&temp);
+    let fake = |answers: Vec<_>| Fake {
+        answers: Arc::new(Mutex::new(answers.into())),
+        waiting: Arc::new(Mutex::new(waiting.to_vec().into())),
+        ..Fake::default()
+    };
     let (model, server) =
         (fake(model), fake(server.iter().map(|text| (200, json!(text))).collect()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -171,15 +199,27 @@ async fn run(
         .with_state(model.clone())
         .route("/mcp", any_service(mcp));
     tokio::spawn(async move { axum::serve(listener, app).await });
+    let signed_in = temp.path().join("no-sign-in");
     let run = Run {
-        model: Model::new(&format!("{url}/chat"), &format!("{KEY}\n"), "provider/model").unwrap(),
-        server: Server::open(&format!("{url}/mcp"), &temp.path().join("no-sign-in")).await.unwrap(),
-        programs: shell::tests::programs(temp),
+        model: Model::new(&format!("{url}/chat"), &format!("{KEY}\n"), "maker/model").unwrap(),
+        server: Server::open(&format!("{url}/mcp"), &signed_in).await.unwrap(),
+        programs: shell::tests::PROGRAMS.clone(),
         origin,
         limits: Limits { steps, context: 1_000_000 },
     };
     let sessions = temp.path().join("sessions");
-    let result = run.start("Do it.", times, 1, &sessions).await;
+    let work = Work {
+        repository: "a/b",
+        kind: "x",
+        model: "maker/model",
+        tasks,
+        at_once: 1,
+        message: None,
+        api: None,
+        key: None,
+        server: None,
+    };
+    let result = run.start(&work, &sessions).await;
     let mut files: Vec<_> =
         fs::read_dir(sessions).unwrap().map(|file| file.unwrap().path()).collect();
     files.sort();
@@ -190,32 +230,25 @@ async fn run(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_model_calls_the_server_itself() {
-    let temp = tempfile::tempdir().unwrap();
     let model = vec![
         calls(&[("take", json!({ "kind": "x" }))]),
         calls(&[
-            ("bash", json!({ "command": "cat < a.txt" })),
-            ("bash", json!({ "command": "echo git Real Name real@example.org" })),
+            ("bash", json!({ "command": "cat a.txt" })),
+            ("bash", json!({ "command": "git log -1 --format='%an %ae'" })),
         ]),
         calls(&[("done", json!({ "n": 1 }))]),
         calls(&[("done", json!({ "n": 2 }))]),
-        calls(&[("push", json!({}))]),
-        text("Well.\nSaved. 3 are left."),
-        calls(&[("take", json!({}))]),
-        text("NO x TASK."),
+        calls(&[("waiting", json!({}))]),
+        text("Well."),
     ];
-    let ran =
-        run(&temp, 5, 50, model, &["The work.", "Not correct.", "Saved.", "NO x TASK."]).await;
+    let ran = run(5, 50, &[1, 0], model, &["The work.", "Not correct.", "Saved."]).await;
     assert_eq!(ran.result, Ok(()));
-    // Five were asked for, and the second one said that there is no more.
-    assert_eq!(ran.sessions.len(), 2);
     assert_eq!(
         ran.server,
         [
             json!(["take", { "kind": "x" }]),
             json!(["done", { "n": 1 }]),
             json!(["done", { "n": 2 }]),
-            json!(["take", {}]),
         ]
     );
     let tools = ran.model[0]["tools"].as_array().unwrap();
@@ -223,55 +256,81 @@ async fn the_model_calls_the_server_itself() {
         tools.iter().map(|tool| tool["function"]["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["bash", "take", "done", "fail"]);
     assert_eq!(tools[1]["function"]["description"], "From the server.");
-    assert_eq!(ran.model[0]["messages"][1]["content"], "Do it.");
+    let first = ran.last(0);
+    assert!(first.contains("`a/b`, the kind `x` and the model `maker/model`"), "{first}");
     assert_eq!(ran.last(1), "The work.");
     assert_eq!(ran.model[2]["messages"][5]["content"], "new\n");
-    assert_eq!(ran.last(2), "git A Person person@example.com\n");
+    assert_eq!(ran.last(2), "A Person person@example.com\n");
     assert_eq!(ran.last(3), "Not correct.");
-    assert_eq!(ran.last(5), "There is no tool `push`.");
+    assert_eq!(ran.last(5), "There is no tool `waiting`.");
     // Each call starts with all of the one before, as the model wrote it: this is what the cache of a provider needs.
     for at in 1..6 {
         let [before, after] = [at - 1, at].map(|at| ran.model[at]["messages"].as_array().unwrap());
         assert!(after.starts_with(before));
     }
     assert_eq!(ran.model[1]["messages"][2]["reasoning"], "hm");
-    assert_eq!(ran.model[6]["messages"].as_array().unwrap().len(), 2);
     assert!(ran.sessions[0].contains("The work.") && !ran.sessions[0].contains(KEY));
+    let ended = ran.ended(0);
+    assert_eq!(
+        (&ended["end"], &ended["steps"], &ended["tokens"], &ended["cached_tokens"]),
+        (&json!("no-more-calls"), &json!(6), &json!(660), &json!(540))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_start_while_tasks_wait_and_no_text_stops_them() {
+    let model = || vec![text("NO x TASK."), text("REFUSED"), text("Done.")];
+    let ran = run(9, 50, &[3, 2, 1, 0], model(), &[]).await;
+    assert_eq!((ran.result, ran.sessions.len()), (Ok(()), 3));
+    // Each agent has a conversation of its own.
+    assert!(ran.model.iter().all(|body| body["messages"].as_array().unwrap().len() == 2));
+    // The number of the person is the most.
+    let ran = run(2, 50, &[7], model(), &[]).await;
+    assert_eq!((ran.result, ran.sessions.len()), (Ok(()), 2));
+    let ran = run(2, 50, &[0], model(), &[]).await;
+    assert_eq!((ran.result, ran.sessions.len()), (Ok(()), 0));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn at_the_limit_no_command_runs() {
-    let temp = tempfile::tempdir().unwrap();
     let command = || calls(&[("bash", json!({ "command": "echo a" }))]);
-    let model = vec![text(""), command(), command(), calls(&[("fail", json!({}))]), text("Free.")];
-    let ran = run(&temp, 1, 7, model, &["Free."]).await;
+    let model = vec![command(), command(), command(), calls(&[("fail", json!({}))]), text("Free.")];
+    let ran = run(1, 7, &[1], model, &["Free."]).await;
     assert_eq!(ran.result, Ok(()));
-    assert_eq!(ran.last(1), "Your message is empty. Continue.");
+    assert_eq!(ran.last(1), "a\n");
     assert!(ran.last(2).contains("No more commands run"));
     assert!(ran.last(3).contains("No more commands run"));
     assert_eq!(ran.server, [json!(["fail", {}])]);
 
     let model = (0..6).map(|_| command()).collect();
-    let ran = run(&tempfile::tempdir().unwrap(), 3, 6, model, &[]).await;
-    assert!(ran.result.unwrap_err().contains("did not end in 6 steps"));
-    assert_eq!(ran.sessions.len(), 1);
+    let ran = run(1, 6, &[1], model, &[]).await;
+    assert_eq!((ran.ended(0)["end"].as_str(), ran.model.len()), (Some("limit"), 6));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_no_credit_all_stops() {
-    let temp = tempfile::tempdir().unwrap();
-    let model = vec![(402, json!({ "error": { "code": 402, "message": "no credit" } }))];
-    let ran = run(&temp, 3, 50, model, &[]).await;
-    assert!(ran.result.unwrap_err().contains("402"));
-    assert_eq!(ran.sessions.len(), 1);
+async fn an_empty_message_gets_an_answer_two_times() {
+    let ran = run(1, 50, &[1], vec![text(""), text(" "), text("Done.")], &[]).await;
+    assert_eq!((ran.last(1), ran.last(2)), ("Go on.", "Go on."));
+    assert_eq!(ran.ended(0)["end"], "no-more-calls");
+    let ran = run(1, 50, &[1], vec![text(""), text(""), text("")], &[]).await;
+    assert_eq!(ran.ended(0)["end"], "empty");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn errors_stop_the_work() {
+    // No credit: no other agent can work.
+    let ran = run(9, 50, &[9], vec![error(402)], &[]).await;
+    assert_eq!(ran.result.as_ref().unwrap_err(), "The API of the model gave the status 402.");
+    assert_eq!((&ran.ended(0)["end"], &ran.ended(0)["status"]), (&json!("api-error"), &json!(402)));
+    // One agent that works starts the count again.
+    let model = vec![error(400), error(400), text("Done."), error(400), error(400), error(400)];
+    let ran = run(9, 50, &[9], model, &[]).await;
+    assert_eq!(ran.result.unwrap_err(), "3 agents in a row ended with an error.");
+    assert_eq!(ran.sessions.len(), 6);
 }
 
 #[test]
-fn the_command_line() {
-    let args = ["run", "--times", "2", "a/b", "--kind", "x"].map(str::to_owned);
-    let (words, values) = options(&args).unwrap();
-    assert_eq!((words, values["--times"], values["--kind"]), (vec!["run", "a/b"], "2", "x"));
-    assert!(options(&["--times".to_owned()]).is_err() && options(&["--other".to_owned()]).is_err());
+fn the_name_of_a_repository_is_a_safe_path() {
     assert!(is_repository("lucasavila00/aula.web"));
     for wrong in ["a", "a/b/c", "../b", "a/..", "a/", "a/b c"] {
         assert!(!is_repository(wrong), "{wrong}");

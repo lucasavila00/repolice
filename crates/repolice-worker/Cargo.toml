@@ -1,6 +1,6 @@
 [package]
 name = "repolice-worker"
-description = "The program `repolice-worker`: a model with a shell of its own and the MCP server of repolice."
+description = "The harness of `repolice work`: a model with a shell of its own and the MCP server of repolice."
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -9,18 +9,24 @@ license = "MIT"
 [dependencies]
 async-trait = "0.1"
 brush-parser = "=0.5.0"
+flate2 = "1"
 gix = { version = "=0.91.0", default-features = false, features = ["index", "parallel", "revision", "sha1"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rmcp = { version = "3", default-features = false, features = ["auth", "client", "reqwest", "transport-streamable-http-client-reqwest"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tar = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 wasmtime = { version = "=52.0.1", default-features = false, features = ["cache", "cranelift", "gc", "gc-null", "parallel-compilation", "pooling-allocator", "runtime", "std"] }
+
+[build-dependencies]
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"] }
 tempfile = "3"
-wat = "1"
 
 [lints]
 workspace = true

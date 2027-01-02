@@ -6,7 +6,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use rmcp::model::{CallToolRequestParams, JsonObject, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject, Tool};
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::auth::{
@@ -15,6 +15,7 @@ use rmcp::transport::auth::{
 };
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{RoleClient, ServiceExt as _};
+use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
 
@@ -30,7 +31,7 @@ impl Server {
     /// Connects to the server at `url`, with the sign-in in the file `signed_in` when there is one.
     pub async fn open(url: &str, signed_in: &Path) -> Result<Self, String> {
         let failed = |error: &dyn std::fmt::Display| {
-            format!("Cannot use {url}: {error}. To sign in, run: repolice-worker login")
+            format!("Cannot use {url}: {error}. To sign in, run: repolice login")
         };
         let config = StreamableHttpClientTransportConfig::with_uri(url);
         let client = if signed_in.exists() {
@@ -51,17 +52,55 @@ impl Server {
         Ok(Self { client, tools })
     }
 
+    /// How many tasks of this kind the server has now for the model.
+    pub async fn waiting(
+        &self,
+        repository: &str,
+        kind: &str,
+        model: &str,
+    ) -> Result<usize, String> {
+        let input = [("repository", repository), ("model", model)];
+        let input = input.map(|(name, value)| (name.to_owned(), value.into()));
+        let call =
+            CallToolRequestParams::new("waiting").with_arguments(input.into_iter().collect());
+        let answer = self.client.call_tool(call).await;
+        let answer = answer.map_err(|error| format!("The server gave no answer: {error}"))?;
+        if answer.is_error == Some(true) {
+            return Err(text(&answer));
+        }
+        let Waiting { kinds } = answer
+            .into_typed()
+            .map_err(|error| format!("The server gave a wrong answer to waiting: {error}."))?;
+        let one = kinds.into_iter().find(|one| one.kind == kind);
+        let why = || format!("The model {model} cannot do the kind {kind} on this server.");
+        one.map(|one| one.tasks).ok_or_else(why)
+    }
+
     /// Calls a tool, and gives the text of its answer.
     pub async fn call(&self, tool: &str, input: JsonObject) -> String {
         let call = CallToolRequestParams::new(tool.to_owned()).with_arguments(input);
         match self.client.call_tool(call).await {
-            Ok(answer) => {
-                let texts = answer.content.iter().filter_map(|part| part.as_text());
-                texts.map(|part| &*part.text).collect::<Vec<_>>().join("\n")
-            }
+            Ok(answer) => text(&answer),
             Err(error) => format!("The server gave no answer: {error}"),
         }
     }
+}
+
+fn text(answer: &CallToolResult) -> String {
+    let texts = answer.content.iter().filter_map(|part| part.as_text());
+    texts.map(|part| &*part.text).collect::<Vec<_>>().join("\n")
+}
+
+/// The answer of the tool `waiting`.
+#[derive(Deserialize)]
+struct Waiting {
+    kinds: Vec<WaitingKind>,
+}
+
+#[derive(Deserialize)]
+struct WaitingKind {
+    kind: String,
+    tasks: usize,
 }
 
 async fn manager(url: &str, signed_in: &Path) -> Result<AuthorizationManager, AuthError> {
@@ -78,7 +117,7 @@ pub async fn sign_in(url: &str, signed_in: &Path) -> Result<(), String> {
     let back = format!("http://{here}/callback");
     let manager = manager(url, signed_in).await.map_err(|error| failed(&error))?;
     let mut state = OAuthState::Unauthorized(manager);
-    let request = AuthorizationRequest::new(&back).with_client_name("repolice-worker");
+    let request = AuthorizationRequest::new(&back).with_client_name("repolice");
     state.start_authorization(request).await.map_err(|error| failed(&error))?;
     let address = state.get_authorization_url().await.map_err(|error| failed(&error))?;
     println!("Open this address in your browser:\n\n{address}\n");

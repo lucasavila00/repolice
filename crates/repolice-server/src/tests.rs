@@ -1968,6 +1968,74 @@ async fn an_ai_reads_the_reports_of_one_package_at_a_time(database: PgPool) {
     assert_eq!(none, "No checked report of acme/shop is open. 3 reports wait for a review.");
 }
 
+/// What `waiting` says to a model.
+async fn waiting(tools: &Tools, model: &str) -> Value {
+    call(tools, "waiting", json!({ "repository": SHOP, "model": model })).await.data.unwrap()
+}
+
+#[sqlx::test]
+async fn a_program_sees_how_many_tasks_take_can_give(database: PgPool) {
+    tables(&database).await;
+    let tools = Tools::new(Arc::new(config()), database.clone());
+    let numbers = |list: &[(&str, usize)]| {
+        let one = |(kind, tasks): &(&str, usize)| json!({ "kind": kind, "tasks": tasks });
+        json!({ "kinds": list.iter().map(one).collect::<Vec<_>>() })
+    };
+    let refused = call(&tools, "waiting", json!({ "repository": SHOP, "model": ONE })).await;
+    assert!(refused.ending == Ending::Refused && refused.data.is_none(), "{}", refused.text);
+    let checks = [check("no-panic", "crates/list", "1"), check("no-panic", "crates/text", "1")];
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let input = json!({ "repository": SHOP, "model": "gpt-9" });
+    let refused = call(&tools, "waiting", input).await;
+    assert!(refused.text.contains("gpt-9 is not registered"), "{}", refused.text);
+
+    // The name can have the form of a provider.
+    let name = format!("deepseek/{ONE}:floor");
+    assert_eq!(waiting(&tools, &name).await, numbers(&[("suspect", 2), ("review", 0)]));
+    assert_eq!(waiting(&tools, THREE).await, numbers(&[("hint", 2)]));
+
+    // A person paused the queue.
+    let db = &mut *database.acquire().await.unwrap();
+    job_queue::pause_queue(db, SHOP).await.unwrap();
+    assert_eq!(waiting(&tools, ONE).await, numbers(&[("suspect", 0), ("review", 0)]));
+    assert_eq!(waiting(&tools, THREE).await, numbers(&[("hint", 0)]));
+    assert!(look(&database, ONE).await.is_none());
+    job_queue::resume_queue(db, SHOP).await.unwrap();
+
+    // A task that someone has does not count, and one that comes back does.
+    let first = look(&database, ONE).await.unwrap();
+    assert_eq!(waiting(&tools, ONE).await, numbers(&[("suspect", 1), ("review", 0)]));
+    let second = look(&database, ONE).await.unwrap();
+    assert_eq!(waiting(&tools, ONE).await, numbers(&[("suspect", 0), ("review", 0)]));
+    assert!(look(&database, ONE).await.is_none());
+    answer(&database, &first, found(vec![place("a.rs")])).await.unwrap();
+    assert_eq!(waiting(&tools, FOUR).await, numbers(&[("review", 1)]));
+
+    // After three failures, this model does not get it again.
+    fail(&database, &second.ticket, "no disk").await.unwrap().unwrap();
+    for _ in 0..2 {
+        assert_eq!(waiting(&tools, ONE).await, numbers(&[("suspect", 1), ("review", 1)]));
+        let again = look(&database, ONE).await.unwrap();
+        fail(&database, &again.ticket, "no disk").await.unwrap().unwrap();
+    }
+    assert_eq!(waiting(&tools, ONE).await, numbers(&[("suspect", 0), ("review", 1)]));
+    assert!(look(&database, ONE).await.is_none());
+
+    // The second review is for another model, and a strong one decides when the two do not agree.
+    let review = next(&database, Some(Kind::Review)).await.unwrap();
+    answer(&database, &review, Answer::Outcomes(vec![right()])).await.unwrap();
+    assert_eq!(waiting(&tools, ONE).await, numbers(&[("suspect", 0), ("review", 0)]));
+    assert!(next(&database, Some(Kind::Review)).await.is_none());
+    assert_eq!(waiting(&tools, FOUR).await, numbers(&[("review", 1)]));
+    assert_eq!(waiting(&tools, TWO).await, numbers(&[("decide", 0)]));
+    let review = self::second(&database).await.unwrap();
+    answer(&database, &review, Answer::Outcomes(vec![wrong()])).await.unwrap();
+    assert_eq!(waiting(&tools, TWO).await, numbers(&[("decide", 1)]));
+
+    // It changes nothing, so it is not in the log.
+    assert!(logged(&database, CallFind::default()).await.is_empty());
+}
+
 #[sqlx::test]
 async fn a_large_answer_is_cut_in_the_log(database: PgPool) {
     tables(&database).await;

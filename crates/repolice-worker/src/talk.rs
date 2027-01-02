@@ -1,4 +1,4 @@
-//! One conversation: the model calls tools until it answers with only text.
+//! One agent, which is one conversation: the model calls tools until it calls no more. No code here decides something from a text.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -7,15 +7,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::model::JsonObject;
+use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::model::Model;
+use crate::model::{Failure, Model};
 use crate::server::Server;
 use crate::shell::Shell;
 
 const SYSTEM: &str = include_str!("system.md");
 /// The most tokens of one answer of the model, with its reasoning.
 const MOST_ANSWER: u64 = 32_000;
+/// How many empty messages of the model get an answer.
+const MOST_EMPTY: usize = 2;
 /// The last steps, which have no commands.
 const LAST: usize = 5;
 const NOW: &str = "You are at the limit of this conversation. No more commands run. Send what you have now with `done`, and say in it what you did not check. When you have nothing to send, call `fail`.";
@@ -38,13 +41,35 @@ pub struct Talk {
     pub limits: Limits,
 }
 
-/// What a conversation gives.
+/// How a conversation ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum End {
+    /// The model called no more tools.
+    NoMoreCalls,
+    /// The steps or the tokens of `Limits`.
+    Limit,
+    /// The model sent only empty messages.
+    Empty,
+    /// The API of the model gave an error.
+    ApiError,
+}
+
+/// What a conversation was. What the model said is only in its file.
+#[derive(Debug, Serialize)]
 pub struct Ended {
-    /// The last text of the model.
-    pub said: String,
+    pub id: String,
+    pub end: End,
+    /// The status of HTTP of an error of the API.
+    pub status: Option<u16>,
     pub steps: usize,
+    /// The tokens of all the calls.
+    pub tokens: u64,
+    /// Those of them that the provider had in its cache.
+    pub cached_tokens: u64,
     /// Dollars.
     pub cost: f64,
+    pub seconds: f64,
 }
 
 /// The messages. Each one is a line of a file at once.
@@ -75,27 +100,55 @@ impl Talk {
         let mut messages = Messages { all: vec![], file };
         messages.add(json!({ "role": "system", "content": SYSTEM }))?;
         messages.add(json!({ "role": "user", "content": first }))?;
-        let tools = self.tools();
-        let (mut cost, mut is_last) = (0.0, false);
+        let (tools, start) = (self.tools(), Instant::now());
+        let (mut empty, mut is_last) = (0, false);
+        let mut ended = Ended {
+            id: self.id.clone(),
+            end: End::Limit,
+            status: None,
+            steps: 0,
+            tokens: 0,
+            cached_tokens: 0,
+            cost: 0.0,
+            seconds: 0.0,
+        };
         for step in 1..=self.limits.steps {
             // A call has all the messages of the one before, with no change: the provider has them in a cache.
             let body = json!({
                 "model": self.model.name, "session_id": self.id, "max_tokens": MOST_ANSWER, "usage": { "include": true },
                 "tools": tools, "messages": messages.all,
             });
-            let start = Instant::now();
-            let mut said = self.model.ask(&body).await?;
+            let asked = Instant::now();
+            let mut said = match self.model.ask(&body).await {
+                Ok(said) => said,
+                Err(Failure { status, why }) => {
+                    eprintln!("{}: {why}", self.id);
+                    messages.note(&json!({ "error": why }))?;
+                    (ended.end, ended.status) = (End::ApiError, status);
+                    break;
+                }
+            };
             let usage = said["usage"].take();
-            cost += usage["cost"].as_f64().unwrap_or(0.0);
-            let seconds = start.elapsed().as_secs_f64();
+            let number = |path: &str| usage.pointer(path).and_then(Value::as_u64).unwrap_or(0);
+            let used = number("/prompt_tokens") + number("/completion_tokens");
+            ended.steps = step;
+            ended.tokens += used;
+            ended.cached_tokens += number("/prompt_tokens_details/cached_tokens");
+            ended.cost += usage["cost"].as_f64().unwrap_or(0.0);
+            let seconds = asked.elapsed().as_secs_f64();
             messages.note(&json!({ "step": step, "seconds": seconds, "usage": usage }))?;
             // The message goes back as it came, with its reasoning.
             let message = said["choices"][0]["message"].take();
             let calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
-            let text = message["content"].as_str().unwrap_or_default().trim().to_owned();
+            let is_empty = message["content"].as_str().is_none_or(|text| text.trim().is_empty());
             messages.add(message)?;
-            if calls.is_empty() && !text.is_empty() {
-                return Ok(Ended { said: text, steps: step, cost });
+            if calls.is_empty() {
+                if !is_empty || empty == MOST_EMPTY {
+                    ended.end = if is_empty { End::Empty } else { End::NoMoreCalls };
+                    break;
+                }
+                empty += 1;
+                messages.add(json!({ "role": "user", "content": "Go on." }))?;
             }
             for call in &calls {
                 let content = self.call(&call["function"], is_last).await;
@@ -103,12 +156,6 @@ impl Talk {
                     json!({ "role": "tool", "tool_call_id": call["id"], "content": content }),
                 )?;
             }
-            if calls.is_empty() {
-                messages.add(
-                    json!({ "role": "user", "content": "Your message is empty. Continue." }),
-                )?;
-            }
-            let used = usage["total_tokens"].as_u64().unwrap_or(0);
             if !is_last
                 && (step + LAST >= self.limits.steps
                     || used + 2 * MOST_ANSWER >= self.limits.context)
@@ -117,7 +164,9 @@ impl Talk {
                 messages.add(json!({ "role": "user", "content": NOW }))?;
             }
         }
-        Err(format!("The model did not end in {} steps, {cost:.4} dollars.", self.limits.steps))
+        ended.seconds = start.elapsed().as_secs_f64();
+        messages.note(&json!({ "ended": ended }))?;
+        Ok(ended)
     }
 
     /// Does one call of a tool. An error is a text too: the model corrects it.

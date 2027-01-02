@@ -16,9 +16,19 @@ pub struct Model {
     pub name: String,
 }
 
-enum Error {
-    Again(String),
-    Stop(String),
+/// Why there is no answer, also after the new tries.
+#[derive(Debug)]
+pub struct Failure {
+    /// The status of HTTP, or the code that the API put in its answer. `None`: the API did not answer.
+    pub status: Option<u16>,
+    pub why: String,
+}
+
+impl Failure {
+    /// If a new try can help.
+    const fn is_short(&self) -> bool {
+        matches!(self.status, None | Some(200 | 408 | 429 | 500..))
+    }
 }
 
 impl Model {
@@ -32,23 +42,26 @@ impl Model {
     }
 
     /// Sends `body` until an answer comes, or no new try can help.
-    pub async fn ask(&self, body: &Value) -> Result<Value, String> {
+    pub async fn ask(&self, body: &Value) -> Result<Value, Failure> {
         let mut pauses = PAUSES.into_iter();
         loop {
-            match (self.send(body).await, pauses.next()) {
-                (Ok(answer), _) => return Ok(answer),
-                (Err(Error::Again(why)), Some(pause)) => {
-                    eprintln!("{why} A new try in {pause} s.");
-                    sleep(Duration::from_secs(pause)).await;
-                }
-                (Err(Error::Again(why) | Error::Stop(why)), _) => return Err(why),
-            }
+            let failure = match self.send(body).await {
+                Ok(answer) => return Ok(answer),
+                Err(failure) => failure,
+            };
+            let Some(pause) = pauses.next().filter(|_| failure.is_short()) else {
+                return Err(failure);
+            };
+            eprintln!("{} A new try in {pause} s.", failure.why);
+            sleep(Duration::from_secs(pause)).await;
         }
     }
 
-    async fn send(&self, body: &Value) -> Result<Value, Error> {
-        let lost =
-            |error: reqwest::Error| Error::Again(format!("The model did not answer: {error}."));
+    async fn send(&self, body: &Value) -> Result<Value, Failure> {
+        let lost = |error: reqwest::Error| Failure {
+            status: None,
+            why: format!("The model did not answer: {error}."),
+        };
         let request = self.client.post(&self.api).bearer_auth(&self.key).json(body);
         let answer = request.send().await.map_err(lost)?;
         let status = answer.status().as_u16();
@@ -60,12 +73,10 @@ impl Model {
         if status == 200 && error.is_none() && choice["message"].is_object() {
             return Ok(value);
         }
-        let code = error.and_then(|error| error["code"].as_u64()).unwrap_or(status.into());
+        let code = error.and_then(|error| error["code"].as_u64());
+        let status = code.and_then(|code| u16::try_from(code).ok()).unwrap_or(status);
         let said: String = error.map_or(text, Value::to_string).chars().take(600).collect();
-        let why = format!("The API of the model said {code}: {said}");
-        Err(match code {
-            200 | 408 | 429 | 500.. => Error::Again(why),
-            _ => Error::Stop(why),
-        })
+        let why = format!("The API of the model said {status}: {said}");
+        Err(Failure { status: Some(status), why })
     }
 }

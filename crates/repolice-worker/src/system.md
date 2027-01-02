@@ -1,4 +1,4 @@
-Nobody answers questions: work until you did all that the next message asks for. Your first message with no call of a tool ends the conversation.
+Nobody answers questions: work until you did all that the next message asks for. Nobody reads your texts. Your first message with no call of a tool ends the conversation.
 
 The tool `bash` runs a command:
 

@@ -58,7 +58,7 @@ const OLD_REVIEW: &str = "Saved. But a newer review has the same reports and rea
 const NO_TOUCHED: &str = "Your task is about a change, so `found` needs `touched`: the numbers of the reports of `Open reports` that the change touches. With none, it is [].";
 const NO_TICKET: &str = "No open task has this ticket: it has an end, or you gave it back, or its two hours ended, or its package or its rule is not in repolice now. Call take for the next one.";
 
-#[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Hint,
@@ -331,6 +331,13 @@ impl Row {
         self.suspected_by.as_deref() != model
             && !self.hinted_by.iter().any(|one| Some(&**one) == model)
             && !running.iter().any(has)
+    }
+
+    /// If this model can have a look of this kind at it now. `failed` has the looks that the model failed.
+    fn is_for(&self, kind: Kind, model: &str, running: &[Open], failed: &[Task]) -> bool {
+        let is_free =
+            if kind == Kind::Hint { self.can_hint(model, running) } else { self.waits(running) };
+        is_free && self.failures(failed) < MOST_FAILURES
     }
 
     /// How many of these tasks are about it, at these hashes.
@@ -765,9 +772,7 @@ async fn look(
     let is_hint = kind == Kind::Hint;
     let mut rows = rows(db, repository).await?;
     rows.retain(|row| {
-        let is_for = if is_hint { row.can_hint(model, &running) } else { row.waits(&running) };
-        is_for
-            && row.failures(&failed) < MOST_FAILURES
+        row.is_for(kind, model, &running, &failed)
             && only.is_none_or(|only| is_same_pair(&row.check, only))
     });
     let next = rows.into_iter().min_by_key(|row| {
@@ -967,14 +972,19 @@ pub struct Left {
 }
 
 impl Left {
-    /// The tasks of this kind that this model can have now, as a sentence for the AI.
-    fn ready(&self, kind: Kind) -> String {
-        let count = match kind {
+    /// How many tasks of this kind this model can have now.
+    const fn count(&self, kind: Kind) -> usize {
+        match kind {
             Kind::Suspect => self.wait - self.failed,
             Kind::Hint => self.hints,
             Kind::Review => self.reviews - self.second_reviews,
             Kind::Decide => self.decides,
-        };
+        }
+    }
+
+    /// The same as a sentence for the AI.
+    fn ready(&self, kind: Kind) -> String {
+        let count = self.count(kind);
         let kind = kind.name();
         match count {
             0 => format!("No other {kind} task is ready for you now."),
@@ -989,9 +999,8 @@ pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Resul
     let running = open(db, repository, &LOOKS).await?;
     let failed = failed(db, repository, model).await?;
     let rows = rows(db, repository).await?;
-    let is_failed = |row: &Row| row.failures(&failed) >= MOST_FAILURES;
-    let waits: Vec<_> = rows.iter().filter(|row| row.waits(&running)).collect();
-    let hints = rows.iter().filter(|row| row.can_hint(model, &running) && !is_failed(row)).count();
+    let looks = |kind| rows.iter().filter(|row| row.is_for(kind, model, &running, &failed)).count();
+    let wait = rows.iter().filter(|row| row.waits(&running)).count();
     let waiting = async |db: &mut PgConnection, kind: Kind| {
         let (queue, name) = (Some(repository.to_owned()), Some(kind.name().to_owned()));
         let filter = Filter { queue, name, find: None };
@@ -999,13 +1008,26 @@ pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Resul
     };
     let reviews = waiting(db, Kind::Review).await?;
     Ok(Left {
-        wait: waits.len(),
-        failed: waits.iter().filter(|row| is_failed(row)).count(),
-        hints,
+        wait,
+        failed: wait - looks(Kind::Suspect),
+        hints: looks(Kind::Hint),
         reviews: reviews.len(),
         second_reviews: reviews.iter().filter(|job| job.data["reviewed_by"] == model).count(),
         decides: waiting(db, Kind::Decide).await?.len(),
     })
+}
+
+/// How many tasks of this kind `take` can give to this model now, one at a time. A paused queue gives none.
+pub async fn can_take(
+    database: &PgPool,
+    repository: &str,
+    kind: Kind,
+    model: &str,
+) -> Result<usize, Failure> {
+    if is_paused(database, repository).await? {
+        return Ok(0);
+    }
+    Ok(left(&mut *database.acquire().await?, repository, model).await?.count(kind))
 }
 
 /// Saves the answer of a task and says so, or says why it is refused.

@@ -1,6 +1,6 @@
 # 4. The worker runs real programs on WASI, and no real shell
 
-Date: 2027-01-01. Status: accepted. It is the shell of [`repolice-worker`](../../crates/repolice-worker/README.md), which has no command that writes a file yet.
+Date: 2027-01-01. Status: accepted. It is the shell of `repolice work` ([`repolice-worker`](../../crates/repolice-worker/README.md)), which has no command that writes a file yet.
 
 ## Decision
 

@@ -1,10 +1,13 @@
 //! Runs one WebAssembly program: arguments, a stdin, the files, and sinks for the output.
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use flate2::read::GzDecoder;
+use tar::Archive;
 use wasmtime::{
     Cache, CacheConfig, Config, Engine, InstanceAllocationStrategy, InstancePre, Linker, Module,
     OptLevel, PoolingAllocationConfig, Store, StoreLimitsBuilder, Trap,
@@ -39,7 +42,10 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// The programs of a folder, compiled one time for all the tasks.
+/// The release of wasi-programs: the real programs, compiled to WebAssembly.
+static ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/programs.tar.gz"));
+
+/// The programs, compiled one time for all the tasks.
 pub struct Programs {
     engine: Engine,
     slots: Slots,
@@ -65,8 +71,9 @@ pub fn module_of(name: &str) -> Option<&'static str> {
 }
 
 impl Programs {
-    /// Loads each `*.wasm` of the folder. The first start compiles them, and keeps the result in `cache`.
-    pub fn load(folder: &Path, cache: &Path, at_once: u32) -> wasmtime::Result<Self> {
+    /// Loads each program. The first start compiles them, and keeps the result in `cache`. wasmtime puts its own version and the hash
+    /// of the program in the name of each file there.
+    pub fn load(cache: &Path, at_once: u32) -> wasmtime::Result<Self> {
         let mut config = Config::new();
         config.cranelift_opt_level(OptLevel::Speed);
         config.async_stack_size(16 << 20);
@@ -93,16 +100,16 @@ impl Programs {
         let mut linker = Linker::new(&engine);
         add_to_linker(&mut linker)?;
         let mut modules = HashMap::new();
-        for file in std::fs::read_dir(folder)? {
-            let file = file?.path();
-            if file.extension().is_none_or(|extension| extension != "wasm") {
+        for file in Archive::new(GzDecoder::new(ARCHIVE)).entries()? {
+            let mut file = file?;
+            let path = file.path()?.into_owned();
+            if path.extension().is_none_or(|extension| extension != "wasm") {
                 continue;
             }
-            let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            modules.insert(name, linker.instantiate_pre(&Module::from_file(&engine, &file)?)?);
-        }
-        if modules.is_empty() {
-            return Err(wasmtime::format_err!("{} has no *.wasm", folder.display()));
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let mut bytes = vec![];
+            file.read_to_end(&mut bytes)?;
+            modules.insert(name, linker.instantiate_pre(&Module::new(&engine, bytes)?)?);
         }
         Ok(Self { engine, slots: Slots(Mutex::new(at_once), Condvar::new()), modules })
     }

@@ -14,8 +14,8 @@ use rmcp::transport::streamable_http_server::session::never::NeverSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -47,7 +47,7 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     Before you write or change a rule (repolice/rules/<name>.md), read \
     https://github.com/lucasavila00/repolice/blob/main/docs/writing-rules.md: a naive rule finds nothing.";
 
-const TOOLS: [&str; 6] = ["push", "take", "done", "fail", "release", "reports"];
+const TOOLS: [&str; 7] = ["push", "take", "done", "fail", "release", "reports", "waiting"];
 
 const INSTALL: &str =
     "cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli";
@@ -101,6 +101,29 @@ struct ReportsInput {
     package: Option<String>,
     /// The part of the reports of the package. The first one is 1, and the answer says if there is a next one.
     page: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WaitingInput {
+    /// The repository on GitHub: `<owner>/<name>`.
+    repository: String,
+    /// The exact name of the model, as for `take`.
+    model: String,
+}
+
+/// The answer of `waiting`, for a program.
+#[derive(Serialize, JsonSchema)]
+struct Waiting {
+    /// Each kind that the model can do.
+    kinds: Vec<WaitingKind>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct WaitingKind {
+    kind: Kind,
+    /// How many tasks wait for this model now. One `take` can give more than one of them.
+    tasks: usize,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -166,6 +189,11 @@ impl ServerHandler for Tools {
                 "reports",
                 "Shows the checked reports of a repository that are open: the code breaks the rule, and a review confirmed it. First call it with no package: it gives the number of reports of each package. Then call it with one package at a time: it gives its reports, in parts when they are many. The `id` of a report is its number on the page of repolice. What you do with them is not a part of repolice. Nothing closes a report directly: correct the code, or write in <package>/repolice-judgements.md why the code is right as it is, and the next check closes it.",
             ),
+            tool::<WaitingInput>(
+                "waiting",
+                "For a program that starts agents: how many tasks take can give to a model now, for each kind that the model can do. It changes nothing. An AI that does tasks does not need it: it calls take.",
+            )
+            .with_output_schema::<Waiting>(),
         ]))
     }
 
@@ -181,10 +209,13 @@ impl ServerHandler for Tools {
             return Err(ErrorData::invalid_params(format!("no tool {}", call.name), None));
         };
         let answer = self.call(tool, call.arguments.unwrap_or_default(), person).await;
-        let Said { ending, text, .. } = answer.map_err(|failure| {
+        let Said { ending, text, data, .. } = answer.map_err(|failure| {
             eprintln!("repolice error: the tool {tool}: {failure}");
             ErrorData::internal_error(failure.says().1, None)
         })?;
+        if let Some(data) = data {
+            return Ok(CallToolResult::structured(data).into());
+        }
         let content = vec![ContentBlock::text(text)];
         Ok(match ending {
             Ending::Ok | Ending::Empty => CallToolResult::success(content),
@@ -207,6 +238,8 @@ fn read<T: DeserializeOwned>(input: Map<String, Value>) -> Result<T, Said> {
 pub struct Said {
     pub ending: Ending,
     pub text: String,
+    /// The same as the text, for a program.
+    pub data: Option<Value>,
     /// What the log of the calls keeps in place of the text, which has a prompt, a secret or words for the AI.
     line: Option<String>,
     /// The job that the call made or took.
@@ -215,7 +248,7 @@ pub struct Said {
 
 impl Said {
     fn new(ending: Ending, text: impl Into<String>) -> Self {
-        Self { ending, text: text.into(), line: None, job: None }
+        Self { ending, text: text.into(), data: None, line: None, job: None }
     }
 
     /// The text, or why the tool refuses the call.
@@ -234,7 +267,7 @@ impl Tools {
         Self { config, database }
     }
 
-    /// Calls a tool of `TOOLS`, and writes the call in the log. `reports` only reads, so it is not there.
+    /// Calls a tool of `TOOLS`, and writes the call in the log. `reports` and `waiting` only read, so they are not there.
     pub async fn call(
         &self,
         tool: &'static str,
@@ -243,6 +276,9 @@ impl Tools {
     ) -> Told {
         if tool == "reports" {
             return self.reports(input).await;
+        }
+        if tool == "waiting" {
+            return self.waiting(input).await;
         }
         let call = Started::new(&self.database, tool, Some(&person.email), &input).await;
         let answer = match tool {
@@ -310,7 +346,11 @@ impl Tools {
                 };
             let line = tasks.iter().map(line).collect::<Vec<_>>().join(" ");
             let text = told(&repository, &tasks)?;
-            return Ok(Said { ending: Ending::Ok, text, line: Some(line), job: Some(first.id) });
+            return Ok(Said {
+                line: Some(line),
+                job: Some(first.id),
+                ..Said::new(Ending::Ok, text)
+            });
         }
         if checks::is_paused(&self.database, &repository).await? {
             let text = format!(
@@ -379,6 +419,30 @@ impl Tools {
                 "No AI has task {number} of {repository} now: it waits, it has an end, or it is not there."
             ))
         }))
+    }
+
+    async fn waiting(&self, input: Map<String, Value>) -> Told {
+        let WaitingInput { repository, model } = match read(input) {
+            Ok(input) => input,
+            Err(said) => return Ok(said),
+        };
+        let model = model_name(&model);
+        let can = self.config.models.all(&model);
+        if can.is_empty() {
+            let why = format!("The model {model} is not registered on this server.");
+            return Ok(Said::new(Ending::Refused, why));
+        }
+        if !checks::is_known(&self.database, &repository, None).await? {
+            let why = format!("repolice has no checks of the repository {repository}.");
+            return Ok(Said::new(Ending::Refused, why));
+        }
+        let mut kinds = vec![];
+        for kind in can {
+            let tasks = checks::can_take(&self.database, &repository, kind, &model).await?;
+            kinds.push(WaitingKind { kind, tasks });
+        }
+        let data = serde_json::to_value(Waiting { kinds })?;
+        Ok(Said { data: Some(data.clone()), ..Said::new(Ending::Ok, data.to_string()) })
     }
 
     async fn reports(&self, input: Map<String, Value>) -> Told {

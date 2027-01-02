@@ -35,10 +35,15 @@ impl Models {
         list.iter().any(|one| one == model)
     }
 
+    /// Each kind that this model can do.
+    pub fn all(&self, model: &str) -> Vec<Kind> {
+        KINDS.into_iter().filter(|kind| self.can(*kind, model)).collect()
+    }
+
     /// The kinds of task that `take` gives to this model when it asks for `asked`, or why it gives none. With no kind, these are the
     /// steps that the model can do. Nobody needs the end of the hints, so a model that can do a step gets one only when it asks.
     pub fn kinds(&self, asked: Option<Kind>, model: &str) -> Result<Vec<Kind>, String> {
-        let can: Vec<_> = KINDS.into_iter().filter(|kind| self.can(*kind, model)).collect();
+        let can = self.all(model);
         if can.is_empty() {
             // It names no registered model: an AI would take one of them.
             return Err(format!(

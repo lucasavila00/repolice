@@ -11,3 +11,12 @@ missing_docs = "warn"
 all = { level = "warn", priority = -1 }
 # The answers of `aula-inertia` are large. aula allows it too.
 result_large_err = "allow"
+
+# These compile the programs of the shell of repolice-worker, also in its tests.
+[profile.dev.package]
+cranelift-codegen.opt-level = 2
+cranelift-frontend.opt-level = 2
+miniz_oxide.opt-level = 2
+regalloc2.opt-level = 2
+wasmparser.opt-level = 2
+wasmtime-internal-cranelift.opt-level = 2
