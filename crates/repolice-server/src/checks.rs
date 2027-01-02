@@ -351,8 +351,8 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
     )
     .fetch_all(db)
     .await?;
-    // A list with one is no group.
-    let group = |list: Vec<String>| if list.len() > 1 { list } else { vec![] };
+    // A list with one is no batch.
+    let batch = |list: Vec<String>| if list.len() > 1 { list } else { vec![] };
     let rows = rows.into_iter().map(|row| Row {
         commit: row.commit,
         check: Check {
@@ -360,8 +360,8 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
             package: row.package,
             rule_hash: row.rule_hash,
             package_hash: row.package_hash,
-            rules: group(row.rules.0),
-            packages: group(row.packages.0),
+            rules: batch(row.rules.0),
+            packages: batch(row.packages.0),
         },
         changed_at: row.changed_at,
         suspected_by: row.suspected_by,
@@ -463,7 +463,7 @@ pub async fn push(
     Ok(changed.rows_affected() + quiet.rows_affected())
 }
 
-/// Closes the open reports whose rule and package are in no check. A group has the reports of each of its rules and packages.
+/// Closes the open reports whose rule and package are in no check. A batch has the reports of each of its rules and packages.
 async fn close_gone(db: &mut PgConnection, repository: &str, commit: &str) -> Result<(), Failure> {
     sqlx::query!(
         "UPDATE reports SET state = 'closed', level = NULL, why = $2, reviewed_at = now()
@@ -592,10 +592,10 @@ async fn look(
         let Check { rule, package, rule_hash, rules, packages, .. } = &check;
         let mut same =
             json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
-        // A look at a group that had not all these rules or packages is no look before this one.
-        for (name, group) in [("rules", rules), ("packages", packages)] {
-            if !group.is_empty() {
-                same[name] = json!(group);
+        // A look at a batch that had not all these rules or packages is no look before this one.
+        for (name, batch) in [("rules", rules), ("packages", packages)] {
+            if !batch.is_empty() {
+                same[name] = json!(batch);
             }
         }
         let before = job_queue::completed(db, repository, &LOOKS, &same).await?;
@@ -905,7 +905,7 @@ async fn add_after(
     Ok(())
 }
 
-/// The rule, the package and the file of a place. Of a group, the AI says which rule, and writes the path from the root.
+/// The rule, the package and the file of a place. Of a batch, the AI says which rule, and writes the path from the root.
 fn where_is<'a>(
     check: &'a Check,
     Place { file, rule_name, .. }: &'a Place,

@@ -26,7 +26,7 @@ use std::time::Duration;
 use repolice_core::Push;
 use repolice_git::Repo;
 
-/// A package or a group with fewer lines is no good unit of work: the prompt and the rule cost more than its code.
+/// A package or a batch with fewer lines is no good unit of work: the prompt and the rule cost more than its code.
 const FEWEST_LINES: usize = 1500;
 
 const USAGE: &str = "Use one of these commands: repolice lint, or repolice push --full-after-hours <hours> <url>. The MCP tool push of the server gives the URL. A package \
@@ -59,12 +59,12 @@ fn lint() -> Result<(), String> {
     let small: Vec<_> = sizes.iter().filter(|(_, lines)| *lines < FEWEST_LINES).collect();
     for (name, lines) in &small {
         println!(
-            "waste-of-work: {name} has {lines} lines, and a task needs {FEWEST_LINES} or more. Put it in a group of `work-groups` \
+            "waste-of-work: {name} has {lines} lines, and a task needs {FEWEST_LINES} or more. Put it in `batching` \
              in repolice.json with other small packages, or exclude it."
         );
     }
     println!(
-        "A full check has {} looks, at {} packages and groups.",
+        "A full check has {} looks, at {} packages and batches.",
         repo.pairs()?.len(),
         sizes.len()
     );

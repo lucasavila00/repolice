@@ -210,15 +210,15 @@ fn the_packages_are_the_members_of_the_two_workspaces() {
 }
 
 #[test]
-fn small_packages_are_a_group_that_lint_asks_for() {
+fn small_packages_are_a_batch_that_lint_asks_for() {
     let repo = Repo::new();
     let lint = || {
         let output = repo.run(&["lint"]);
         (output.status.success(), String::from_utf8(output.stdout).unwrap())
     };
-    let config = |groups: &str| {
+    let config = |batches: &str| {
         let text = format!(
-            r#"{{ "workspaces": ["Cargo.toml"], "exclude": [], "work-groups": {{ "packages": {groups} }} }}"#
+            r#"{{ "workspaces": ["Cargo.toml"], "exclude": [], "batching": {{ "packages": {batches} }} }}"#
         );
         repo.write("repolice.json", &text);
     };
@@ -234,7 +234,7 @@ fn small_packages_are_a_group_that_lint_asks_for() {
     repo.write("crates/text/src/long.rs", &"// A line.\n".repeat(1500));
     config(r#"{ "small": ["crates/text", "crates/list"] }"#);
     repo.commit();
-    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and groups.\n".to_owned()));
+    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and batches.\n".to_owned()));
 
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let (url, request) =
@@ -244,25 +244,25 @@ fn small_packages_are_a_group_that_lint_asks_for() {
     let sent: serde_json::Value =
         serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
     let [check] = &sent["checks"]["checks"].as_array().unwrap()[..] else { panic!("{sent}") };
-    assert_eq!(check["package"], "group:small");
+    assert_eq!(check["package"], "batch:small");
     assert_eq!(check["packages"], serde_json::json!(["crates/list", "crates/text"]));
     assert_eq!(check["package_hash"].as_str().unwrap().split(' ').count(), 2);
 
     repo.write("repolice/rules/no-copy.md", RULE);
-    let both = r#"{ "workspaces": ["Cargo.toml"], "exclude": ["crates/list"], "work-groups": { "rules": { "good": ["no-panic", "no-copy"] } } }"#;
+    let both = r#"{ "workspaces": ["Cargo.toml"], "exclude": ["crates/list"], "batching": { "rules": { "good": ["no-panic", "no-copy"] } } }"#;
     repo.write("repolice.json", both);
     repo.commit();
-    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and groups.\n".to_owned()));
+    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and batches.\n".to_owned()));
 
-    for (groups, why) in [
+    for (batches, why) in [
         (r#"{ "small": ["crates/list"] }"#, "needs two parts or more"),
         (r#"{ "small": ["crates/list", "crates/gone"] }"#, "has `crates/gone`, which is not there"),
         (
             r#"{ "a": ["crates/list", "crates/text"], "b": ["crates/list", "crates/text"] }"#,
-            "The group `b`",
+            "The batch `b`",
         ),
     ] {
-        config(groups);
+        config(batches);
         let said = repo.refused(&["lint"]);
         assert!(said.contains(why), "{said}");
     }

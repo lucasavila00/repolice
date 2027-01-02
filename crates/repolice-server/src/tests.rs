@@ -1349,29 +1349,29 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
 }
 
 #[sqlx::test]
-async fn one_task_looks_at_a_group_of_rules_and_packages(database: PgPool) {
+async fn one_task_looks_at_a_batch_of_rules_and_packages(database: PgPool) {
     tables(&database).await;
     push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
     looked(&database, vec![place("a.rs")]).await;
     let review = next(&database, None).await.unwrap();
     agree(&database, &review, vec![right()]).await;
 
-    // A report keeps its rule and its package. The group has a full look.
+    // A report keeps its rule and its package. The batch has a full look.
     let list = |names: &[&str]| names.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
-    let group = |packages: &[&str]| Check {
+    let batch = |packages: &[&str]| Check {
         rules: list(&["no-copy", "no-panic"]),
         packages: list(packages),
         package_hash: packages.join(" "),
-        ..check("group:good", "group:small", "1")
+        ..check("batch:good", "batch:small", "1")
     };
-    let two = group(&["crates/list", "crates/text"]);
+    let two = batch(&["crates/list", "crates/text"]);
     assert_eq!(push(&database, SHOP, "c2", from_ref(&two)).await.unwrap(), 1);
     assert_eq!(right_files(&database).await, ["a.rs"]);
     let task = look(&database, ONE).await.unwrap();
     assert_eq!(task.task.base, None);
     let text = told(SHOP, &task).unwrap();
     let head = "Rule: repolice/rules/no-copy.md, repolice/rules/no-panic.md\nPackage: crates/list, crates/text\n";
-    assert!(text.contains(head) && text.contains("This task is a group"), "{text}");
+    assert!(text.contains(head) && text.contains("This task is a batch"), "{text}");
     let of = |rule: &str, file: &str| Place { rule_name: Some(rule.to_owned()), ..place(file) };
     for (wrong, why) in [
         (place("crates/list/a.rs"), "one of no-copy, no-panic"),
@@ -1395,7 +1395,7 @@ async fn one_task_looks_at_a_group_of_rules_and_packages(database: PgPool) {
     assert!(text.contains(judgements), "{text}");
     agree(&database, &review, vec![right()]).await;
 
-    // A look at a change is about all the folders. A new package in the group needs a full one.
+    // A look at a change is about all the folders. A new package in the batch needs a full one.
     let changed = Check { package_hash: "new".to_owned(), ..two };
     push(&database, SHOP, "c3", &[changed]).await.unwrap();
     let task = look(&database, ONE).await.unwrap();
@@ -1403,12 +1403,12 @@ async fn one_task_looks_at_a_group_of_rules_and_packages(database: PgPool) {
     let text = told(SHOP, &task).unwrap();
     assert!(text.contains("git diff c2 c3 -- crates/list crates/text\n"), "{text}");
     answer(&database, &task, found(vec![])).await.unwrap();
-    push(&database, SHOP, "c4", &[group(&["crates/list", "crates/math", "crates/text"])])
+    push(&database, SHOP, "c4", &[batch(&["crates/list", "crates/math", "crates/text"])])
         .await
         .unwrap();
     assert_eq!(look(&database, ONE).await.unwrap().task.base, None);
 
-    // Without the group, the reports are still there. One whose package is out closes.
+    // Without the batch, the reports are still there. One whose package is out closes.
     push(&database, SHOP, "c5", &[check("no-panic", "crates/list", "1")]).await.unwrap();
     assert_eq!(right_files(&database).await, ["a.rs"]);
 }
