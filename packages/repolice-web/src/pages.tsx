@@ -20,6 +20,7 @@ import type {
   JobProps,
   Look,
   OverviewProps,
+  PackageProps,
   QueueProps,
   ReportProps,
   ReportsProps,
@@ -28,6 +29,7 @@ import type {
 import { PromptBuilder } from "./prompt/prompt-builder.tsx";
 import { Home } from "./reports/home.tsx";
 import { Overview, Pushed } from "./reports/overview.tsx";
+import { Package } from "./reports/package.tsx";
 import { Report } from "./reports/report.tsx";
 import { Reports } from "./reports/reports.tsx";
 import { Shell, Small } from "./shell.tsx";
@@ -88,6 +90,31 @@ function OverviewPage({
     >
       {lastPush != null && <Pushed repository={of.repository ?? ""} last={lastPush} />}
       <Overview capabilities={capabilities} checks={checks} sums={sums} of={of} isDark={isDark} />
+    </Shell>
+  );
+}
+
+function PackagePage({
+  capabilities,
+  email,
+  repositories,
+  now,
+  looks,
+  sums,
+  of,
+}: PackageProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
+  useFresh("now", "looks", "sums");
+  const isDark = useIsDark(capabilities);
+  return (
+    <Shell
+      capabilities={capabilities}
+      title={of.package}
+      part="Overview"
+      email={email}
+      repositories={repositories}
+      repository={of.repository}
+    >
+      <Package capabilities={capabilities} now={now} looks={looks} sums={sums} of={of} isDark={isDark} />
     </Shell>
   );
 }
@@ -331,6 +358,7 @@ function AuthorizePage({ client, redirectHost, local, handle }: AuthorizeProps) 
 export const pages = {
   Home: HomePage,
   Overview: OverviewPage,
+  Package: PackagePage,
   Reports: ReportsPage,
   Report: ReportPage,
   Queue: QueuePage,

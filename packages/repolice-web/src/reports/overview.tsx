@@ -8,6 +8,7 @@ import { ago, moment, thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import type { CheckOf, LastPush, Of, Sum } from "../contract.ts";
 import { Breakdown, Legend } from "./breakdown.tsx";
+import { commit } from "./github.ts";
 import { Group, NOT_ON_A_PHONE, Part, TILE } from "./part.tsx";
 import { Remaining } from "./remaining.tsx";
 import { LEVEL_FINDS, counts, groups, levelOf, levelWords, rightPercent, sentenceKey, total } from "./verdict.tsx";
@@ -17,7 +18,7 @@ export function Pushed({ repository, last }: { readonly repository: string; read
   return (
     <span>
       Last push: <strong>{ago(last.at, last.now)}</strong> ({moment(last.at)}), commit{" "}
-      <a className="font-mono text-kumo-link underline" href={`https://github.com/${repository}/commit/${last.commit}`}>
+      <a className="font-mono text-kumo-link underline" href={commit(repository, last.commit)}>
         {last.commit.slice(0, 7)}
       </a>
     </span>

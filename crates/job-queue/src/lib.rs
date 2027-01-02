@@ -37,6 +37,7 @@ pub mod view;
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{PgConnection, PgPool};
@@ -74,6 +75,8 @@ pub struct Job {
     pub lock_token: Option<String>,
     /// What `complete` got. A job that has no end, or that failed, has none.
     pub result: Option<Value>,
+    /// When it ended.
+    pub finished_at: Option<DateTime<Utc>>,
 }
 
 /// The jobs that a worker can have.
@@ -147,7 +150,7 @@ pub async fn take<E: From<sqlx::Error>>(
                      SELECT FROM paused_groups AS paused
                        WHERE paused.queue = job.queue AND paused."group" = job."group")
                  ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-             RETURNING id, queue, name, "group", data, lock_token, result"#,
+             RETURNING id, queue, name, "group", data, lock_token, result, finished_at"#,
         token,
         worker,
         seconds,
@@ -169,7 +172,7 @@ pub async fn take<E: From<sqlx::Error>>(
              SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, 1, now(), now() + make_interval(secs => $10)
                WHERE NOT EXISTS (SELECT FROM paused_groups AS paused WHERE paused.queue = $1 AND paused."group" = $4)
              ON CONFLICT DO NOTHING
-             RETURNING id, queue, name, "group", data, lock_token, result"#,
+             RETURNING id, queue, name, "group", data, lock_token, result, finished_at"#,
         queue,
         new.name,
         new.key,
@@ -210,7 +213,7 @@ pub async fn queue_of(db: &mut PgConnection, token: &str) -> sqlx::Result<Option
 pub async fn locked(db: &mut PgConnection, token: &str) -> sqlx::Result<Option<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, finished_at
              FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE"#,
         token,
     )
@@ -259,7 +262,7 @@ pub async fn release(db: &mut PgConnection, queue: &str, id: i64) -> sqlx::Resul
         Job,
         r#"UPDATE jobs SET lock_token = NULL, locked_until = NULL, attempts = attempts - 1
              WHERE queue = $1 AND id = $2 AND finished_at IS NULL AND locked_until > now()
-             RETURNING id, queue, name, "group", data, lock_token, result"#,
+             RETURNING id, queue, name, "group", data, lock_token, result, finished_at"#,
         queue,
         id,
     )
@@ -271,7 +274,7 @@ pub async fn release(db: &mut PgConnection, queue: &str, id: i64) -> sqlx::Resul
 pub async fn open(db: &mut PgConnection, queue: &str, names: &[&str]) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, finished_at
              FROM jobs WHERE queue = $1 AND name = ANY($2) AND job_ended_at(jobs) IS NULL ORDER BY id"#,
         queue,
         names as &[&str],
@@ -292,7 +295,7 @@ pub async fn after(
 ) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, finished_at
              FROM jobs WHERE queue = $1 AND id > $2 AND name = $3 AND data @> $4
                AND (job_ended_at(jobs) IS NULL OR result IS NOT NULL)
              ORDER BY id FOR UPDATE"#,
@@ -314,7 +317,7 @@ pub async fn completed(
 ) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, finished_at
              FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NOT NULL
              ORDER BY id"#,
         queue,
@@ -334,7 +337,7 @@ pub async fn failed(
 ) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as!(
         Job,
-        r#"SELECT id, queue, name, "group", data, lock_token, result
+        r#"SELECT id, queue, name, "group", data, lock_token, result, finished_at
              FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NULL AND job_ended_at(jobs) IS NOT NULL
              ORDER BY id"#,
         queue,

@@ -12,6 +12,7 @@ use axum::extract;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{MethodRouter, any};
+use chrono::{DateTime, Utc};
 use job_queue::view::{self, Filter, State};
 use job_queue_board::{Board, Job, Look};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use url::{Url, form_urlencoded};
 use self::routes::Handlers;
 use crate::activity::{self, CallFind, Calls, LastPush};
 use crate::answer::Failure;
-use crate::checks::{self, CheckOf};
+use crate::checks::{self, CheckOf, PackageLook};
 use crate::paths::MCP;
 use crate::reports::{self, Find, Finding, List, Of, Sum};
 use crate::server::Server;
@@ -51,7 +52,8 @@ impl Who {
 mod routes {
     use super::{
         ActivityProps, CallFind, ConnectProps, Find, HomeProps, JobPath, JobProps, Look, Of,
-        OverviewProps, PauseQueue, QueueProps, ReportProps, ReportsProps, SignOut, Who, who,
+        OverviewProps, PackageFind, PackageProps, PauseQueue, QueueProps, ReportProps,
+        ReportsProps, SignOut, Who, who,
     };
 
     aula_inertia::routes! {
@@ -60,6 +62,7 @@ mod routes {
             page "/jobs/{id}" => JOB(path: JobPath) -> JobProps;
             page "/" => HOME() -> HomeProps;
             page "/overview" => OVERVIEW(query: Of) -> OverviewProps;
+            page "/package" => PACKAGE(query: PackageFind) -> PackageProps;
             page "/reports" => REPORTS(query: Find) -> ReportsProps;
             page "/reports/{id}" => REPORT(path: JobPath) -> ReportProps;
             page "/activity" => ACTIVITY(query: CallFind) -> ActivityProps;
@@ -88,6 +91,13 @@ pub struct Repository {
     /// The tasks that have no end.
     #[ts(type = "number")]
     open_tasks: i64,
+}
+
+/// The query string of the page of a package.
+#[derive(Deserialize, Serialize, TS)]
+pub struct PackageFind {
+    repository: String,
+    package: String,
 }
 
 /// Stops or starts a queue. It is the only control of a person: ADR 1.
@@ -131,6 +141,9 @@ components! {
     "Overview":
         /// `checks`: each rule and package, and where it is in each stage.
         OverviewProps { email: String, repositories: Vec<String>, checks: Vec<CheckOf>, last_push: Option<LastPush>, sums: Vec<Sum>, of: Of, }
+    "Package":
+        /// `looks`: one for each rule. `sums`: the reports of the package, also the archived ones. `now`: the time of the answer.
+        PackageProps { email: String, repositories: Vec<String>, #[ts(type = "string")] now: DateTime<Utc>, looks: Vec<PackageLook>, sums: Vec<Sum>, of: PackageFind, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
     "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }
     "Activity": ActivityProps { email: String, repositories: Vec<String>, calls: Calls, find: CallFind, }
@@ -204,6 +217,7 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
         QUEUE: page_handler(queue),
         JOB: page_handler(job),
         OVERVIEW: page_handler(overview),
+        PACKAGE: page_handler(package),
         REPORTS: page_handler(reports),
         REPORT: page_handler(report),
         ACTIVITY: page_handler(activity),
@@ -313,6 +327,24 @@ async fn overview(
     let sums = reports::sums(&server.database, of.repository.as_ref(), None, false).await?;
     let last_push = activity::last_push(&server.database, of.repository.as_ref()).await?;
     Ok(OverviewProps { email: person.email, repositories, checks, last_push, sums, of })
+}
+
+/// `/package`: when each rule looked at a package, and how many reports there are. The reports are in the list.
+async fn package(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    of: PackageFind,
+) -> Result<PackageProps, Reply> {
+    let looks = checks::of_package(&server.database, &of.repository, &of.package).await?;
+    let mut sums = reports::sums(&server.database, Some(&of.repository), None, true).await?;
+    sums.retain(|sum| sum.package == of.package);
+    if looks.is_empty() && sums.is_empty() {
+        return Err(failure(StatusCode::NOT_FOUND, "repolice has no package with this name."));
+    }
+    let repositories = repositories(&server).await?;
+    Ok(PackageProps { email: person.email, repositories, now: Utc::now(), looks, sums, of })
 }
 
 /// `/reports`: the list of the reports.

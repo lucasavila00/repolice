@@ -9,6 +9,11 @@ export type ActivityProps = { email: string, repositories: ReadonlyArray<string>
 export type AuthorizeProps = { client: string, redirectHost: string, local: boolean, handle: string, };
 
 /**
+ * Why a check waits for a look.
+ */
+export type Because = "new" | "rule" | "code" | "full";
+
+/**
  * The list.
  */
 export type Board = { 
@@ -139,6 +144,10 @@ verdict?: Verdict | null | undefined,
  */
 level?: LevelFind | null | undefined, waits?: Waits | null | undefined, 
 /**
+ * With true: only the reports that can be corrected already. With false: only the others.
+ */
+outdated?: boolean | null | undefined, 
+/**
  * Only the archived reports, with each verdict: repolice does not look at their package with their rule now. With none or false,
  * only the others.
  */
@@ -175,7 +184,11 @@ level: Level | null | undefined,
 /**
  * With none, it is in no open task.
  */
-waits: Waits | null | undefined, };
+waits: Waits | null | undefined, 
+/**
+ * If it can be corrected already: it is right, the code or the rule changed after its last review, and no look read it yet.
+ */
+outdated: boolean, };
 
 export type HomeProps = { email: string, list: ReadonlyArray<Repository>, sums: ReadonlyArray<Sum>, };
 
@@ -226,6 +239,19 @@ now: string, };
 export type JobPath = { id: number, };
 
 export type JobProps = { email: string, repositories: ReadonlyArray<string>, job: Job, };
+
+/**
+ * The last `suspect` look of a check.
+ */
+export type LastLook = { at: string, 
+/**
+ * The commit that it read.
+ */
+commit: string, model: string | null | undefined, 
+/**
+ * How near the package is to the goal of the rule, and the weakest thing in it.
+ */
+opinion: string, };
 
 /**
  * The last `repolice push` of a repository.
@@ -283,6 +309,29 @@ export type Of = { repository?: string | null | undefined, };
 export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, checks: ReadonlyArray<CheckOf>, lastPush: LastPush | null | undefined, sums: ReadonlyArray<Sum>, of: Of, };
 
 /**
+ * The query string of the page of a package.
+ */
+export type PackageFind = { repository: string, package: string, };
+
+/**
+ * What repolice knows of a check, for the page of its package.
+ */
+export type PackageLook = { check: CheckOf, last: LastLook | null | undefined, 
+/**
+ * With none, it waits for no look, and no AI does one.
+ */
+because: Because | null | undefined, 
+/**
+ * When the package or the rule changed.
+ */
+changedAt: string, };
+
+/**
+ * `looks`: one for each rule. `sums`: the reports of the package, also the archived ones. `now`: the time of the answer.
+ */
+export type PackageProps = { email: string, repositories: ReadonlyArray<string>, now: string, looks: ReadonlyArray<PackageLook>, sums: ReadonlyArray<Sum>, of: PackageFind, };
+
+/**
  * Stops or starts a queue. It is the only control of a person: ADR 1.
  */
 export type PauseQueue = { queue: string, stop: boolean, };
@@ -318,7 +367,11 @@ level: Level | null | undefined,
 /**
  * With none, it is in no open task.
  */
-waits: Waits | null | undefined, };
+waits: Waits | null | undefined, 
+/**
+ * If it can be corrected already: it is right, the code or the rule changed after its last review, and no look read it yet.
+ */
+outdated: boolean, };
 
 export type ReportsProps = { email: string, repositories: ReadonlyArray<string>, list: List, find: Find, };
 
@@ -446,7 +499,11 @@ sentence: string, verdict: Verdict, level: Level | null | undefined, waits: Wait
 /**
  * If repolice does not look at the package with the rule now.
  */
-archived: boolean, count: number, };
+archived: boolean, 
+/**
+ * If they can be corrected already: they are right, the code or the rule changed after their last review, and no look read it yet.
+ */
+outdated: boolean, count: number, };
 
 /**
  * What the last review says of a report.
@@ -473,6 +530,8 @@ const parsers = parse.buildParsers<{
   Look: Look;
   Of: Of;
   OverviewProps: OverviewProps;
+  PackageFind: PackageFind;
+  PackageProps: PackageProps;
   PauseQueue: PauseQueue;
   QueueProps: QueueProps;
   ReportProps: ReportProps;
@@ -488,6 +547,7 @@ export const declaration = {
     "Queue": parsers.QueueProps,
     "Job": parsers.JobProps,
     "Overview": parsers.OverviewProps,
+    "Package": parsers.PackageProps,
     "Reports": parsers.ReportsProps,
     "Report": parsers.ReportProps,
     "Activity": parsers.ActivityProps,
@@ -501,6 +561,7 @@ export const declaration = {
     "/jobs/{id}": { component: "Job", params: parsers.JobPath },
     "/": { component: "Home" },
     "/overview": { component: "Overview", search: parsers.Of },
+    "/package": { component: "Package", search: parsers.PackageFind },
     "/reports": { component: "Reports", search: parsers.Find },
     "/reports/{id}": { component: "Report", params: parsers.JobPath },
     "/activity": { component: "Activity", search: parsers.CallFind },

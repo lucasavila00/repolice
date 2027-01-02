@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, queue, name, \"group\", data, lock_token, result\n             FROM jobs WHERE lock_token = $1 AND finished_at IS NULL FOR UPDATE",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, result, finished_at\n             FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NULL AND job_ended_at(jobs) IS NOT NULL\n             ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -79,11 +79,24 @@
             "name": "result"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "finished_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "TextArray",
+        "Jsonb"
       ]
     },
     "nullable": [
@@ -93,8 +106,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "8f085dd891df04695814f794b4b670f2b307dff5585fa51965747749b0463c7b"
+  "hash": "ddcc178c20c423d3be7c13e08f65f3573326ec2492fea798c1610cf475996c02"
 }

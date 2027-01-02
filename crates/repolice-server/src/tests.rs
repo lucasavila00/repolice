@@ -12,8 +12,8 @@ use tower::ServiceExt as _;
 
 use crate::activity::{Call, CallFind, Ending, Show, calls, last_push};
 use crate::checks::{
-    self, Answer, Found, Kind, Left, Outcome, Place, Step, Taken, checked, done, fail, left,
-    release, repositories, take,
+    self, Answer, Because, Found, Kind, Left, Outcome, Place, Step, Taken, checked, done, fail,
+    left, release, repositories, take,
 };
 use crate::config::{Config, Origin};
 use crate::mcp::{Said, Tools, no_task, told};
@@ -1484,6 +1484,33 @@ async fn one_ai_gets_all_the_reviews_of_a_check(database: PgPool) {
     let tasks = take(&database, SHOP, &[Kind::Review], ONE, ANA).await.unwrap();
     assert_eq!(tasks.iter().flat_map(files).collect::<Vec<_>>(), ["a.rs", "b.rs"]);
     assert!(take(&database, SHOP, &[Kind::Review], FOUR, ANA).await.unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn a_right_report_is_outdated_until_a_look_reads_the_new_code(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    let state = async || {
+        let [look] = &checks::of_package(&database, SHOP, "crates/list").await.unwrap()[..] else {
+            panic!()
+        };
+        let sums = reports::sums(&database, Some(&SHOP.to_owned()), None, false).await.unwrap();
+        let commit = look.last.as_ref().map(|last| last.commit.clone());
+        (look.because, commit, sums.iter().map(|sum| sum.outdated).collect::<Vec<_>>())
+    };
+    assert_eq!(state().await, (Some(Because::New), None, vec![]));
+    looked(&database, vec![place("a.rs")]).await;
+    let review = next(&database, None).await.unwrap();
+    agree(&database, &review, vec![right()]).await;
+    assert_eq!(state().await, (None, Some("c1".to_owned()), vec![false]));
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    assert_eq!(state().await, (Some(Because::Code), Some("c1".to_owned()), vec![true]));
+    let outdated = |is| Find { outdated: Some(is), ..Find::default() };
+    assert_eq!(reports::list(&database, &outdated(true)).await.unwrap().rows.len(), 1);
+    assert_eq!(reports::list(&database, &outdated(false)).await.unwrap().rows.len(), 0);
+    // The look says that the change does not touch it.
+    looked_at_change(&database, vec![], &[]).await;
+    assert_eq!(state().await, (None, Some("c2".to_owned()), vec![false]));
 }
 
 #[sqlx::test]

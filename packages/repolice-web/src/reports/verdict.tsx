@@ -39,12 +39,27 @@ export const WAITS: Readonly<Record<Waits, readonly [word: string, text: string]
 
 export const STEPS: readonly Waits[] = ["first", "second", "decision"];
 
+/** A report that is right, and whose code or rule changed after that. */
+export const OUTDATED: readonly [word: string, text: string] = [
+  "Maybe corrected",
+  "The code or the rule changed after the last review, and no look read it yet.",
+];
+
 /** Where a report is: its verdict, and what it waits for. */
-export function Status({ row: { verdict, waits } }: { readonly row: Pick<ReportRow, "verdict" | "waits"> }) {
+export function Status({
+  row: { verdict, waits, outdated },
+}: {
+  readonly row: Pick<ReportRow, "outdated" | "verdict" | "waits">;
+}) {
   return (
     <>
       {/* With a next step, "Not reviewed" says nothing more, and is not true after the first review. */}
       {(verdict !== "initial" || waits == null) && <VerdictBadge verdict={verdict} />}
+      {outdated && (
+        <span title={OUTDATED[1]}>
+          <Badge variant="info">{OUTDATED[0]}</Badge>
+        </span>
+      )}
       {waits != null && (
         <span title={WAITS[waits][1]}>
           <Badge

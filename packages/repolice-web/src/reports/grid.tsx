@@ -1,4 +1,4 @@
-// A grid with a column for each package. The name of a package links to its reports.
+// A grid with a column for each package. The name of a package links to its page.
 import type { Capabilities } from "@beff/diy";
 import { InertiaLink } from "aula-inertia/react";
 import type { ReactNode } from "react";
@@ -26,26 +26,29 @@ export function Grid({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="border-separate border-spacing-0.5 text-[12px] leading-4">
-        <thead>
-          <tr>
-            <td className="sticky left-0 bg-kumo-base" />
-            {packages.map((of) => (
-              <th key={packageKey(of)} scope="col" title={of.package} className="h-36 p-0 align-bottom">
-                <InertiaLink
-                  capabilities={capabilities}
-                  to="/reports"
-                  search={{ repository: of.repository, package: of.package }}
-                  className="mx-auto block max-h-34 rotate-180 truncate text-left font-normal text-kumo-subtle no-underline [writing-mode:vertical-rl] hover:underline"
-                >
-                  {of.package.split("/").at(-1)}
-                </InertiaLink>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        {children}
-      </table>
+      {/* The names of the last columns need a place on the right. */}
+      <div className="w-max pr-24">
+        <table className="border-separate border-spacing-0.5 text-[12px] leading-4">
+          <thead>
+            <tr>
+              <td className="sticky left-0 bg-kumo-base" />
+              {packages.map((of) => (
+                <th key={packageKey(of)} scope="col" title={of.package} className="relative h-30 p-0">
+                  <InertiaLink
+                    capabilities={capabilities}
+                    to="/package"
+                    search={{ repository: of.repository, package: of.package }}
+                    className="absolute bottom-1 left-1/2 w-36 origin-bottom-left -rotate-45 truncate text-left font-normal text-kumo-subtle no-underline hover:underline"
+                  >
+                    {of.package.split("/").at(-1)}
+                  </InertiaLink>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {children}
+        </table>
+      </div>
     </div>
   );
 }

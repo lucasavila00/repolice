@@ -2,7 +2,7 @@
 // stage has one counter, and one part of the grid. Each number counts checks, which are the cells: never the reports in them.
 import type { Capabilities } from "@beff/diy";
 import { Button } from "@cloudflare/kumo";
-import { ArrowRightIcon, CheckIcon, EyeIcon, HourglassIcon, WrenchIcon } from "@phosphor-icons/react";
+import { ArrowRightIcon, CheckIcon, EyeIcon, HourglassIcon, QuestionIcon, WrenchIcon } from "@phosphor-icons/react";
 import { InertiaLink } from "aula-inertia/react";
 import { Fragment, type ReactNode, useState } from "react";
 
@@ -26,6 +26,8 @@ const STAGES: readonly (readonly [stage: Stage, name: string, text: string, wait
 
 /** The work after repolice: the team of the repository does it, in its own way. */
 const WORK = "bg-[#008300] text-white";
+/** All its reports are outdated. */
+const MAYBE = "border border-dashed border-[#008300] text-kumo-success";
 const RUNS = "bg-kumo-contrast text-kumo-inverse";
 const some = (count: number, unit: string): string => `${thousands(count)} ${unit}${count === 1 ? "" : "s"}`;
 const totalOf = (sums: readonly Sum[]): number => sums.reduce((sum, { count }) => sum + count, 0);
@@ -136,7 +138,8 @@ export function Remaining({
         >
           <Tile label={workName} value={thousands(toCorrect.length)}>
             <span className={NOT_ON_A_PHONE}>
-              The reports are right. You choose how to correct them. {some(totalOf(right), "report")}.
+              The reports are right. You choose how to correct them. {some(totalOf(right), "report")}, and{" "}
+              {thousands(totalOf(right.filter(({ outdated }) => outdated)))} of them are maybe corrected.
             </span>
           </Tile>
         </InertiaLink>
@@ -153,6 +156,9 @@ export function Remaining({
         </Key>
         <Key look={WORK} sign={<WrenchIcon />}>
           Something to correct
+        </Key>
+        <Key look={MAYBE} sign={<QuestionIcon />}>
+          Maybe corrected: the code changed, and no look read it
         </Key>
       </div>
       {checks.length > 0 && (
@@ -210,20 +216,23 @@ export function Remaining({
                 name={<Name rule={rule} checks={toCorrect} />}
                 packages={packages}
                 cell={(of) => {
-                  const here = totalOf(right.filter((sum) => sum.rule === rule && sum.package === of.package));
-                  const title = `${of.package}, ${rule}: ${some(here, "report")} to correct`;
-                  return here === 0 ? (
-                    <span className={`${CELL} bg-kumo-tint`} />
-                  ) : (
+                  const here = right.filter((sum) => sum.rule === rule && sum.package === of.package);
+                  if (here.length === 0) {
+                    return <span className={`${CELL} bg-kumo-tint`} />;
+                  }
+                  const maybe = totalOf(here.filter(({ outdated }) => outdated));
+                  const title = `${of.package}, ${rule}: ${some(totalOf(here), "report")} to correct${maybe === 0 ? "" : `, ${thousands(maybe)} maybe corrected`}`;
+                  const isMaybe = maybe === totalOf(here);
+                  return (
                     <InertiaLink
                       capabilities={capabilities}
                       to="/reports"
                       search={{ repository, package: of.package, rule, verdict: "right" }}
                       aria-label={title}
                       title={title}
-                      className={`${LINK} ${WORK}`}
+                      className={`${LINK} ${isMaybe ? MAYBE : WORK}`}
                     >
-                      <WrenchIcon aria-hidden />
+                      {isMaybe ? <QuestionIcon aria-hidden /> : <WrenchIcon aria-hidden />}
                     </InertiaLink>
                   );
                 }}

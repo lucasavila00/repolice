@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET lock_token = NULL, locked_until = NULL, attempts = attempts - 1\n             WHERE queue = $1 AND id = $2 AND finished_at IS NULL AND locked_until > now()\n             RETURNING id, queue, name, \"group\", data, lock_token, result",
+  "query": "SELECT id, queue, name, \"group\", data, lock_token, result, finished_at\n             FROM jobs WHERE queue = $1 AND name = ANY($2) AND data @> $3 AND result IS NOT NULL\n             ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -79,12 +79,24 @@
             "name": "result"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "finished_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Text",
-        "Int8"
+        "TextArray",
+        "Jsonb"
       ]
     },
     "nullable": [
@@ -94,8 +106,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "3ee267584e1a03d3969d0d5581aa862523a466fe830c0d1db697cebcb267d7da"
+  "hash": "3ecc20e8b8a15efbb567338f6d2260d47c87d53a8925c9069ffab4d9750d5ba2"
 }
