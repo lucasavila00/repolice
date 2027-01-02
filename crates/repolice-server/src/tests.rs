@@ -1311,7 +1311,7 @@ async fn each_call_is_in_the_log_with_no_secret(database: PgPool) {
     call(&tools, "take", json!({ "repository": "acme/other", "model": ONE })).await;
     let row = newest().await;
     assert_eq!((row.ending, row.repository.as_deref()), (Ending::Empty, Some("acme/other")));
-    assert!(row.said.starts_with("NO open TASK.") && row.said.contains("Queue: "), "{}", row.said);
+    assert_eq!(row.said, format!("NO open TASK. There is no work for {ONE} now."));
     call(&tools, "take", json!({ "repository": SHOP, "model": "OpenCode" })).await;
     let row = newest().await;
     assert_eq!((row.ending, row.model.as_deref()), (Ending::Refused, Some("opencode")));
