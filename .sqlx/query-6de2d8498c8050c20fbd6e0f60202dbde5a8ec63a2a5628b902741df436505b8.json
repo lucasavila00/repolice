@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, repository, package, rule, file, code, sentence, fact, state AS \"verdict: Verdict\", level AS \"level: Level\", why,\n                  found_at, reviewed_at FROM reports WHERE id = $1",
+  "query": "SELECT id, repository, package, rule, file, code, sentence, fact, state AS \"verdict: Verdict\", level AS \"level: Level\", why,\n                  found_at, reviewed_at,\n                  NOT EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) AS \"archived!\" FROM reports WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,12 @@
             "name": "reviewed_at"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "archived!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -165,8 +171,9 @@
       true,
       true,
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "3142f0987d684efa879de988b72dd1a145fcf20a3fb05e3b77de688aa6ea74f6"
+  "hash": "6de2d8498c8050c20fbd6e0f60202dbde5a8ec63a2a5628b902741df436505b8"
 }

@@ -13,11 +13,12 @@
 //! | `migrate` | It makes the tables |
 //! | `add` | It adds jobs. A key that the queue has is not added again |
 //! | `take` | It locks the next job for a worker, of the names that the worker can do. It can leave out the jobs whose data has a part that the app gives. When none waits, it asks the app for a job to make: see below. A lock that ended frees its job, or ends it after its last attempt |
+//! | `queue_of` | It gives the queue of a lock, and holds nothing |
 //! | `locked` | It reads the job of a lock, and holds its row until the end of the transaction |
 //! | `set_data` | It changes the data of a job that a worker has |
 //! | `complete`, `fail` | They end a lock: with the result, or with an error. A job that failed comes back, until the number of attempts that it has |
 //! | `release` | It frees the job of a worker that was cancelled. This is no failure, and no attempt |
-//! | `open`, `remove` | They list the jobs that have no end, and delete those that no worker has |
+//! | `open`, `remove` | They list the jobs that have no end, and delete some of them, also those that a worker has |
 //! | `after`, `completed`, `failed` | They list the jobs that came after a job, those that have a result, and those that ended with none, by a part of their data |
 //! | `pause`, `resume` | They stop and start a group of jobs of a queue, also the jobs that come later |
 //! | `pause_queue`, `resume_queue`, `is_paused` | The same for a full queue |
@@ -184,6 +185,16 @@ async fn close_lost(db: &mut PgConnection, queue: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// The queue of the open job of a lock. It locks no row, so the app can hold rows of its own before `locked`.
+pub async fn queue_of(db: &mut PgConnection, token: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar!(
+        "SELECT queue FROM jobs WHERE lock_token = $1 AND finished_at IS NULL",
+        token,
+    )
+    .fetch_optional(db)
+    .await
+}
+
 /// The open job of a lock. A lock that ended is still good until another worker takes the job, or until a `take` closes it.
 pub async fn locked(db: &mut PgConnection, token: &str) -> sqlx::Result<Option<Job>> {
     sqlx::query_as!(
@@ -323,13 +334,9 @@ pub async fn failed(
     .await
 }
 
-/// Deletes the jobs `ids` that no worker has: their number. Their keys can come again.
+/// Deletes the jobs `ids` that have no end: their number. The lock of a worker that has one is then no good. Their keys can come again.
 pub async fn remove(db: &mut PgConnection, ids: &[i64]) -> sqlx::Result<u64> {
-    let removed = sqlx::query!(
-        "DELETE FROM jobs WHERE id = ANY($1) AND finished_at IS NULL
-           AND (locked_until IS NULL OR locked_until <= now())",
-        ids,
-    );
+    let removed = sqlx::query!("DELETE FROM jobs WHERE id = ANY($1) AND finished_at IS NULL", ids,);
     Ok(removed.execute(db).await?.rows_affected())
 }
 

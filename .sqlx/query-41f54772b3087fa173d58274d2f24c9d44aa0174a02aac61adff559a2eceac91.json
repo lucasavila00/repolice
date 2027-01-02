@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, repository, package, rule, file, code, fact, state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS \"waits: Waits\" FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n               AND ($3::TEXT IS NULL OR package = $3)\n               AND ($4::TEXT IS NULL OR rule = $4)\n               AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)\n               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END\n               AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))\n               AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)\n             WINDOW of_package AS (PARTITION BY repository, package)\n             ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,\n               count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,\n               count(*) FILTER (WHERE state = 'right') OVER of_package DESC, package, state <> 'right',\n               array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id\n             LIMIT $7 OFFSET $8",
+  "query": "SELECT id, repository, package, rule, file, code, fact, state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS \"waits: Waits\" FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) <> $13\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n               AND ($3::TEXT IS NULL OR package = $3)\n               AND ($4::TEXT IS NULL OR rule = $4)\n               AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)\n               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $13 OR $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END\n               AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))\n               AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)\n             WINDOW of_package AS (PARTITION BY repository, package)\n             ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,\n               count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,\n               count(*) FILTER (WHERE state = 'right') OVER of_package DESC, package, state <> 'right',\n               array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id\n             LIMIT $7 OFFSET $8",
   "describe": {
     "columns": [
       {
@@ -122,7 +122,8 @@
         "Text",
         "Text",
         "Int8Array",
-        "TextArray"
+        "TextArray",
+        "Bool"
       ]
     },
     "nullable": [
@@ -138,5 +139,5 @@
       null
     ]
   },
-  "hash": "f385e43493821579785c7ecfff37635b8b4a1389ba429c05f765ba4b488948d6"
+  "hash": "41f54772b3087fa173d58274d2f24c9d44aa0174a02aac61adff559a2eceac91"
 }

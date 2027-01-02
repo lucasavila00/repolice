@@ -11,6 +11,7 @@ const STEPS: readonly (Waits | null | undefined)[] = ["first", "second", null];
 
 export const REPORTS: readonly Finding[] = found.map((report) => ({
   ...report,
+  archived: false,
   path: `${report.package}/${report.file}`,
   verdict: VERDICTS.find((verdict) => verdict === report.verdict) ?? "initial",
   // Some have no level yet.
@@ -106,9 +107,10 @@ export function sums(reports: readonly Finding[]): readonly Sum[] {
       report.verdict,
       report.level,
       report.waits,
+      report.archived,
     ].join("|");
   return [...Map.groupBy(reports, key).values()].flatMap((group) =>
-    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict, level, waits }) => ({
+    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict, level, waits, archived }) => ({
       repository,
       package: name,
       rule,
@@ -116,6 +118,7 @@ export function sums(reports: readonly Finding[]): readonly Sum[] {
       verdict,
       level,
       waits,
+      archived,
       count: group.length,
     })),
   );

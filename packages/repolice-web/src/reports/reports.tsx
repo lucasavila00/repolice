@@ -33,8 +33,11 @@ const filled = (find: Find): Find =>
 function fits(sum: Sum, find: Find, but?: "package" | "rule" | "level" | "waits" | null | undefined): boolean {
   const level = sum.verdict === "right" ? (sum.level ?? "unknown") : null;
   const of = { ...sum, level };
-  return (["package", "rule", "sentence", "level", "waits"] as const).every(
-    (name) => name === but || !isSet(find[name]) || find[name] === of[name],
+  return (
+    sum.archived === (find.archived ?? false) &&
+    (["package", "rule", "sentence", "level", "waits"] as const).every(
+      (name) => name === but || !isSet(find[name]) || find[name] === of[name],
+    )
   );
 }
 
@@ -76,7 +79,8 @@ function Filters({
     next: (value: T | null | undefined) => Find,
   ) => {
     const some = sums.filter((sum) => fits(sum, find, name));
-    const count = (value: T): number => total(counts(some.filter((sum) => fits(sum, { [name]: value }))));
+    const count = (value: T): number =>
+      total(counts(some.filter((sum) => fits(sum, { archived: find.archived, [name]: value }))));
     return (
       <Select
         label={label}
@@ -188,12 +192,15 @@ export function Reports({
   list,
   find,
 }: { readonly capabilities: Capabilities<AppInertia> } & { readonly list: List; readonly find: Find }) {
-  const sums = list.sums.filter((sum) => fits(sum, find));
-  const all = counts(sums);
+  const isArchive = find.archived ?? false;
+  const of = (archived: boolean) => list.sums.filter((sum) => fits(sum, { ...find, archived }));
+  const sums = of(isArchive);
+  const all = counts(of(false));
+  const archived = total(counts(of(true)));
   // A wrong or a closed report can have a review again, so each verdict is in the list of a step.
   const first = isSet(find.waits) ? total(all) : open(all);
-  const shown = find.verdict == null ? first : all[find.verdict];
-  const tab = (value: Verdict | "open", name: string, count: number) => ({
+  const shown = isArchive ? archived : find.verdict == null ? first : all[find.verdict];
+  const tab = (value: Verdict | "open" | "archived", name: string, count: number) => ({
     value,
     label: (
       <span>
@@ -206,7 +213,12 @@ export function Reports({
       <a
         {...visitLink(capabilities, {
           to: "/reports",
-          search: filled({ ...find, verdict: value === "open" ? null : value, page: null }),
+          search: filled({
+            ...find,
+            verdict: value === "open" || value === "archived" ? null : value,
+            archived: value === "archived" || null,
+            page: null,
+          }),
         })}
       />
     ),
@@ -217,13 +229,20 @@ export function Reports({
       <Tabs
         variant="underline"
         aria-label="Verdict"
-        value={find.verdict ?? "open"}
+        value={isArchive ? "archived" : (find.verdict ?? "open")}
         listClassName="h-9.5 px-0.5 pt-2"
         tabs={[
           tab("open", isSet(find.waits) ? "All" : "Open", first),
           ...VERDICTS.map((verdict) => tab(verdict, word(verdict), all[verdict])),
+          tab("archived", "Archived", archived),
         ]}
       />
+      {isArchive && (
+        <span className="text-kumo-subtle">
+          repolice does not look at these packages now: <code>repolice.json</code> excludes them, or they or their rule
+          are gone. Nothing is left to do here.
+        </span>
+      )}
       {list.rows.length === 0 ? (
         <Empty title="No reports here" />
       ) : (

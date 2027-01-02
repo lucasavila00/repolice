@@ -1,6 +1,6 @@
 // One report: what it says, what the review says, and where the code is.
 import type { Capabilities } from "@beff/diy";
-import { LayerCard, LinkButton, Text } from "@cloudflare/kumo";
+import { Badge, LayerCard, LinkButton, Text } from "@cloudflare/kumo";
 import { InertiaLink } from "aula-inertia/react";
 import { PageHeader } from "aula-ui/page-header";
 import type { ReactNode } from "react";
@@ -59,6 +59,11 @@ export function Report({
         tag={
           <span className="flex flex-wrap items-center gap-2">
             <Status row={report} />
+            {report.archived && (
+              <span title="repolice does not look at its package with its rule now.">
+                <Badge variant="neutral">Archived</Badge>
+              </span>
+            )}
           </span>
         }
         below={

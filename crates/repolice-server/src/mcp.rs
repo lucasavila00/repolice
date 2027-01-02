@@ -384,7 +384,7 @@ impl Tools {
                     "With no `package`, there are no parts: leave out `page`.".to_owned(),
                 );
             }
-            let sums = reports::sums(&self.database, Some(&repository), None).await?;
+            let sums = reports::sums(&self.database, Some(&repository), None, false).await?;
             return Ok(Said::new(Ending::Ok, checked::overview(&repository, &sums)));
         };
         let (open, waiting) = checks::checked(&self.database, &repository, Some(&package)).await?;

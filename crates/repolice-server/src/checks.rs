@@ -53,7 +53,7 @@ const SAVED: &str = "Saved.";
 const OLD_LOOK: &str = "Saved. But the rule or the package changed while you did the task, or its full check is due now. So your places are saved, and the new code still needs a look.";
 const OLD_REVIEW: &str = "Saved. But a newer review has the same reports and reads newer code, so only its verdicts count.";
 const NO_TOUCHED: &str = "Your task is about a change, so `found` needs `touched`: the numbers of the reports of `Open reports` that the change touches. With none, it is [].";
-const NO_TICKET: &str = "No open task has this ticket: it has an end, or you gave it back, or its two hours ended. Call take for the next one.";
+const NO_TICKET: &str = "No open task has this ticket: it has an end, or you gave it back, or its two hours ended, or its package or its rule is not in repolice now. Call take for the next one.";
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -389,8 +389,8 @@ pub struct Taken {
 /// Saves the checks of a commit, which are all those of the repository: the number of those that need a new look. They are new, or a
 /// hash changed, or the package is quiet and only its changes had a look. It is quiet when it did not change for `full_after_hours`.
 ///
-/// The checks of a rule or a package that is not there now go away. So do their reviews that wait, and their open reports close: no
-/// task can look at them again.
+/// The checks of a rule or a package that is not there now go away. So do all their tasks, also those that an AI has, and their open
+/// reports close: no task can look at them again.
 pub async fn push(
     database: &PgPool,
     repository: &str,
@@ -442,11 +442,12 @@ pub async fn push(
     .execute(&mut *change)
     .await?;
     let is_gone = |old: &Check| !checks.iter().any(|check| is_same_pair(check, old));
-    let mut reviews = open_reviews(&mut change, repository).await?;
-    reviews.retain(|open| is_gone(&open.task.check));
-    // This leaves the tasks that an AI has.
-    let reviews: Vec<_> = reviews.iter().map(|open| open.id).collect();
-    job_queue::remove(&mut change, &reviews).await?;
+    // Also the tasks that an AI has: its answer would add reports that no task can look at again, or open a closed one.
+    let every = [Kind::Hint, Kind::Suspect, Kind::Review, Kind::Decide].map(Kind::name);
+    let mut tasks = open(&mut change, repository, &every).await?;
+    tasks.retain(|open| is_gone(&open.task.check));
+    let tasks: Vec<_> = tasks.iter().map(|open| open.id).collect();
+    job_queue::remove(&mut change, &tasks).await?;
     move_to_groups(&mut change, repository, checks).await?;
     close_gone(&mut change, repository, commit, &rules, &packages).await?;
     change.commit().await?;
@@ -654,7 +655,7 @@ pub async fn take(
     let ticket = job.lock_token.ok_or("a job that was taken has no token")?;
     let kind = Kind::of(&job.name)?;
     task.model = Some(model.to_owned());
-    // The code can change while a review waits. With no row, the rule or the package is gone.
+    // The code can change while a review waits.
     if !kind.is_look()
         && let Some(row) = now(&mut change, repository, &task.check).await?
     {
@@ -767,6 +768,10 @@ pub async fn done(
     answer: &Answer,
 ) -> Result<Result<Ended, String>, Failure> {
     let mut change = database.begin().await?;
+    // In the order of `push`, which can end this task. If not, each one can wait for the other.
+    if let Some(repository) = job_queue::queue_of(&mut change, ticket).await? {
+        hold(&mut change, &repository).await?;
+    }
     let Some(job) = job_queue::locked(&mut change, ticket).await? else {
         return Ok(Err(NO_TICKET.to_owned()));
     };
@@ -786,7 +791,6 @@ pub async fn done(
     let Check { rule, package, .. } = &task.check;
     let this = format!("Done: {did} {count} {thing}{s} in {package} (rule {rule}).");
     let model = task.model.clone().unwrap_or_default();
-    hold(&mut change, &job.queue).await?;
     let said = match answer {
         Answer::Found(found) => {
             if looked(&mut change, &job, &task, found).await? {

@@ -289,7 +289,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     let wrong = Find { verdict: Some(Verdict::Wrong), ..Find::default() };
     assert_eq!(seen(Find { text: some("HAS an item"), ..wrong.clone() }).await, ["b.rs"]);
     assert!(seen(Find { text: some("50%"), ..wrong.clone() }).await.is_empty());
-    let sums = reports::sums(&database, None, None).await.unwrap();
+    let sums = reports::sums(&database, None, None, false).await.unwrap();
     assert_eq!(sums.iter().map(|sum| sum.count).collect::<Vec<_>>(), [1, 1]);
     assert_eq!(sums[0].sentence, "A function never panics");
     let sentence = some(&sums[0].sentence);
@@ -361,7 +361,7 @@ async fn the_pages_say_what_a_report_waits_for(database: PgPool) {
 
     assert!(seen(of(Waits::Second)).await.is_empty());
     assert_eq!(seen(of(Waits::Decision)).await, from_ref(&b));
-    let sums = reports::sums(&database, None, None).await.unwrap();
+    let sums = reports::sums(&database, None, None, false).await.unwrap();
     let waits: Vec<_> = sums.iter().map(|sum| (sum.verdict, sum.waits, sum.count)).collect();
     assert_eq!(waits.len(), 3);
     assert!(waits.contains(&(Verdict::Initial, Some(Waits::Decision), 1)), "{waits:?}");
@@ -1167,8 +1167,9 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
     while let Some(review) = next(&database, None).await {
         reviews.push(review);
     }
-    // Nobody ends the review of the other rule.
-    reviews.retain(|review| review.task.check.rule == "no-panic");
+    // An AI has the review of the other rule during the push.
+    let (mut reviews, held): (Vec<_>, Vec<_>) =
+        reviews.into_iter().partition(|review| review.task.check.rule == "no-panic");
     reviews.sort_by_key(|review| review.task.check.package.clone());
     let [of_list, of_text] = &reviews[..] else { panic!("{} reviews", reviews.len()) };
     agree(&database, of_list, vec![right()]).await;
@@ -1185,10 +1186,32 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
     push(&database, "acme/other", "c2", from_ref(&list)).await.unwrap();
     assert_eq!(open().await, all);
 
+    // An AI looks at a package during the push too.
+    let other = hint(&database, TWO).await.unwrap();
+    let other = if other.task.check.package == "crates/list" && other.task.check.rule == "no-panic"
+    {
+        hint(&database, TWO).await.unwrap()
+    } else {
+        other
+    };
     push(&database, SHOP, "c3", &[list]).await.unwrap();
+    let late = [(&held[0], Answer::Outcomes(vec![right()])), (&other, found(vec![place("b.rs")]))];
+    for (task, late) in late {
+        let refused = answer(&database, task, late).await.unwrap_err();
+        assert!(refused.contains("is not in repolice now"), "{refused}");
+    }
+    assert!(next(&database, None).await.is_none() && second(&database).await.is_none());
     assert_eq!(open().await, (vec!["crates/list".to_owned()], 0));
+    // Only the archive of the pages has them.
     let closed = Find { verdict: Some(Verdict::Closed), ..Find::default() };
-    assert_eq!(reports::list(&database, &closed).await.unwrap().rows.len(), 2);
+    assert!(reports::list(&database, &closed).await.unwrap().rows.is_empty());
+    let sums = reports::sums(&database, None, None, false).await.unwrap();
+    assert!(sums.iter().all(|sum| sum.package == "crates/list" && sum.rule == "no-panic"));
+    let archive = Find { archived: Some(true), ..Find::default() };
+    let archive = reports::list(&database, &archive).await.unwrap();
+    assert_eq!(archive.rows.len(), 2);
+    assert_eq!(archive.sums.iter().filter(|sum| sum.archived).count(), 2);
+    assert!(reports::finding(&database, archive.rows[0].id).await.unwrap().unwrap().archived);
     // Nobody looks at their checks.
     assert_eq!(hint(&database, THREE).await.unwrap().task.check.package, "crates/list");
     assert!(hint(&database, THREE).await.is_none());
