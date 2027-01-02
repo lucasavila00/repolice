@@ -27,7 +27,7 @@ import type {
 } from "./contract.ts";
 import { PromptBuilder } from "./prompt/prompt-builder.tsx";
 import { Home } from "./reports/home.tsx";
-import { Overview } from "./reports/overview.tsx";
+import { Overview, Pushed } from "./reports/overview.tsx";
 import { Report } from "./reports/report.tsx";
 import { Reports } from "./reports/reports.tsx";
 import { Shell, Small } from "./shell.tsx";
@@ -71,10 +71,11 @@ function OverviewPage({
   email,
   repositories,
   needLook,
+  lastPush,
   sums,
   of,
 }: OverviewProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
-  useFresh("sums", "needLook");
+  useFresh("sums", "needLook", "lastPush");
   const isDark = useIsDark(capabilities);
   return (
     <Shell
@@ -85,6 +86,7 @@ function OverviewPage({
       repositories={repositories}
       repository={of.repository}
     >
+      {lastPush != null && <Pushed repository={of.repository ?? ""} last={lastPush} />}
       <Overview capabilities={capabilities} needLook={needLook} sums={sums} of={of} isDark={isDark} />
     </Shell>
   );

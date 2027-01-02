@@ -214,6 +214,11 @@ export type JobPath = { id: number, };
 export type JobProps = { email: string, repositories: ReadonlyArray<string>, job: Job, };
 
 /**
+ * The last `repolice push` of a repository.
+ */
+export type LastPush = { at: string, now: string, commit: string, };
+
+/**
  * Who gets a wrong result from a checked report. The most important one is first.
  */
 export type Level = "user" | "conflict" | "later";
@@ -261,7 +266,7 @@ export type Of = { repository?: string | null | undefined, };
 /**
  * `need_look`: the checks that need a suspect look.
  */
-export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, needLook: number, sums: ReadonlyArray<Sum>, of: Of, };
+export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, needLook: number, lastPush: LastPush | null | undefined, sums: ReadonlyArray<Sum>, of: Of, };
 
 /**
  * Stops or starts a queue. It is the only control of a person: ADR 1.

@@ -19,7 +19,7 @@ use ts_rs::TS;
 use url::{Url, form_urlencoded};
 
 use self::routes::Handlers;
-use crate::activity::{self, CallFind, Calls};
+use crate::activity::{self, CallFind, Calls, LastPush};
 use crate::answer::Failure;
 use crate::checks;
 use crate::paths::MCP;
@@ -131,7 +131,7 @@ components! {
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
     "Overview":
         /// `need_look`: the checks that need a suspect look.
-        OverviewProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, sums: Vec<Sum>, of: Of, }
+        OverviewProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, last_push: Option<LastPush>, sums: Vec<Sum>, of: Of, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
     "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }
     "Activity": ActivityProps { email: String, repositories: Vec<String>, calls: Calls, find: CallFind, }
@@ -316,7 +316,8 @@ async fn overview(
     need(of.repository.as_ref())?;
     let (repositories, need_look) = looks(&server, of.repository.as_ref()).await?;
     let sums = reports::sums(&server.database, of.repository.as_ref(), None).await?;
-    Ok(OverviewProps { email: person.email, repositories, need_look, sums, of })
+    let last_push = activity::last_push(&server.database, of.repository.as_ref()).await?;
+    Ok(OverviewProps { email: person.email, repositories, need_look, last_push, sums, of })
 }
 
 /// `/reports`: the list of the reports.

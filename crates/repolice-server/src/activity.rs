@@ -136,6 +136,29 @@ pub struct Calls {
     pub page_size: i64,
 }
 
+/// The last `repolice push` of a repository.
+#[derive(Debug, Serialize, TS)]
+pub struct LastPush {
+    #[ts(type = "string")]
+    pub at: DateTime<Utc>,
+    #[ts(type = "string")]
+    pub now: DateTime<Utc>,
+    pub commit: String,
+}
+
+pub async fn last_push(
+    database: &PgPool,
+    repository: Option<&String>,
+) -> Result<Option<LastPush>, Failure> {
+    let last = sqlx::query_as!(
+        LastPush,
+        r#"SELECT called_at AS at, now() AS "now!", input->>'commit' AS "commit!" FROM calls
+             WHERE tool = 'upload' AND ending = 'ok' AND repository = $1 ORDER BY id DESC LIMIT 1"#,
+        repository,
+    );
+    Ok(last.fetch_optional(database).await?)
+}
+
 /// A call that did not end: what the log knows from its input.
 pub struct Started {
     tool: &'static str,
