@@ -51,7 +51,8 @@ export function Report({
   readonly capabilities: Capabilities<AppInertia>;
   readonly report: Finding;
 }) {
-  const { repository, package: folder, rule, path, verdict, why, waits, reviews } = report;
+  const { repository, package: folder, rule, file, verdict, why, waits, reviews } = report;
+  const path = folder === "." ? file : `${folder}/${file}`;
   return (
     <>
       <PageHeader

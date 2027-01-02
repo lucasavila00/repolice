@@ -37,7 +37,7 @@ repolice is a linter. Its rules are free-form text, which the repository writes,
 
 - `summary` and `opinion` are the texts of step 2. They are never empty, also with no places.
 - `places` has each place that breaks the rule. With none, it is `[]`.
-- `file` is a path from the folder of the package, for example `src/list.rs`. Of a group of packages, it is a path from the root of the repository.
+- `file` is a path from the folder of the package, for example `src/list.rs`.
 - `code` is the whole line of the file, and the `rule` of a place is the sentence of the rule.
 - `fact` is the fact that the sentence of the rule asks for, in one to three sentences. A list of copies can be longer. It proposes no correction.
 - Copy each quote and each `code` exactly, with its Markdown signs. Only white space does not count. Use JSON escapes: `\"` for `"` and `\\` for `\`.

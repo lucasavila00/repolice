@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET suspected_by = CASE WHEN $5 THEN $4 ELSE suspected_by END,\n                 hinted_by = CASE WHEN $5 THEN hinted_by ELSE array_append(hinted_by, $4) END,\n                 had_difference = had_difference OR ($5 AND $6), is_new = is_new AND NOT $5\n               WHERE repository = $1 AND rule = $2 AND package = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "65fc3762dd3684eaa03123e7acfc4df4a6cbf20a4f2ed57ebcda9e026234f8c0"
+}

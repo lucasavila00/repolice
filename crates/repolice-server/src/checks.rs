@@ -28,7 +28,6 @@
 
 use std::fmt::Display;
 use std::mem::discriminant;
-use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -94,12 +93,15 @@ impl Kind {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Place {
-    /// The path of the file, from the folder of the package. Of a group of packages: from the root of the repository.
+    /// The path of the file, from the folder of the package. Of a task with more than one package: from the root of the repository.
     pub file: String,
     /// The whole line of the file.
     pub code: String,
     /// The sentence of the rule.
     pub rule: String,
+    /// Only of a task with more than one rule, and necessary there: the name of the rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_name: Option<String>,
     /// What another agent can check to see that the code breaks the rule.
     pub fact: String,
 }
@@ -295,6 +297,8 @@ struct Row {
     suspected_by: Option<String>,
     hinted_by: Vec<String>,
     is_full: bool,
+    /// No `suspect` look was there since it came. A package that was away can have old looks, and its reports closed.
+    is_new: bool,
 }
 
 impl Row {
@@ -340,13 +344,15 @@ async fn now(db: &mut PgConnection, repository: &str, old: &Check) -> Result<Opt
 /// The checks of a repository.
 async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failure> {
     let rows = sqlx::query!(
-        r#"SELECT commit, rule, package, rule_hash, package_hash, folders AS "folders: Json<Vec<String>>", changed_at, suspected_by,
-               hinted_by, is_full
+        r#"SELECT commit, rule, package, rule_hash, package_hash, rules AS "rules: Json<Vec<String>>",
+               packages AS "packages: Json<Vec<String>>", changed_at, suspected_by, hinted_by, is_full, is_new
            FROM checks WHERE repository = $1 ORDER BY rule, package"#,
         repository,
     )
     .fetch_all(db)
     .await?;
+    // A list with one is no group.
+    let group = |list: Vec<String>| if list.len() > 1 { list } else { vec![] };
     let rows = rows.into_iter().map(|row| Row {
         commit: row.commit,
         check: Check {
@@ -354,12 +360,14 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
             package: row.package,
             rule_hash: row.rule_hash,
             package_hash: row.package_hash,
-            folders: row.folders.0,
+            rules: group(row.rules.0),
+            packages: group(row.packages.0),
         },
         changed_at: row.changed_at,
         suspected_by: row.suspected_by,
         hinted_by: row.hinted_by,
         is_full: row.is_full,
+        is_new: row.is_new,
     });
     Ok(rows.collect())
 }
@@ -405,19 +413,21 @@ pub async fn push(
     let mut change = database.begin().await?;
     hold(&mut change, repository).await?;
     let changed = sqlx::query!(
-        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash, folders)
-           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[], $7::JSONB[])
+        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash, rules, packages)
+           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[], $7::JSONB[], $8::JSONB[])
            ON CONFLICT (repository, rule, package) DO UPDATE SET rule_hash = excluded.rule_hash, package_hash = excluded.package_hash,
-               folders = excluded.folders,
+               rules = excluded.rules, packages = excluded.packages,
                changed_at = now(), suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT
-             WHERE (old.rule_hash, old.package_hash, old.folders) <> (excluded.rule_hash, excluded.package_hash, excluded.folders)",
+             WHERE (old.rule_hash, old.package_hash, old.rules, old.packages)
+                 <> (excluded.rule_hash, excluded.package_hash, excluded.rules, excluded.packages)",
         repository,
         commit,
         &rules,
         &packages,
         &texts(|check| &check.rule_hash),
         &texts(|check| &check.package_hash),
-        &checks.iter().map(|check| json!(check.folders)).collect::<Vec<_>>(),
+        &checks.iter().map(|check| json!(check.all_rules())).collect::<Vec<_>>(),
+        &checks.iter().map(|check| json!(check.all_packages())).collect::<Vec<_>>(),
     )
     .execute(&mut *change)
     .await?;
@@ -448,51 +458,21 @@ pub async fn push(
     tasks.retain(|open| is_gone(&open.task.check));
     let tasks: Vec<_> = tasks.iter().map(|open| open.id).collect();
     job_queue::remove(&mut change, &tasks).await?;
-    move_to_groups(&mut change, repository, checks).await?;
-    close_gone(&mut change, repository, commit, &rules, &packages).await?;
+    close_gone(&mut change, repository, commit).await?;
     change.commit().await?;
     Ok(changed.rows_affected() + quiet.rows_affected())
 }
 
-/// The reports of a package that is in a group now are reports of the group. Its first look is a full one, so they have a review again.
-async fn move_to_groups(
-    db: &mut PgConnection,
-    repository: &str,
-    checks: &[Check],
-) -> Result<(), Failure> {
-    for Check { rule, package, folders, .. } in
-        checks.iter().filter(|check| !check.folders.is_empty())
-    {
-        sqlx::query!(
-            "UPDATE reports SET package = $3, file = concat(package, '/', file)
-               WHERE repository = $1 AND rule = $2 AND package = ANY($4)",
-            repository,
-            rule,
-            package,
-            folders,
-        )
-        .execute(&mut *db)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Closes the open reports of each rule and package that is not one of these, which are all those of the commit.
-async fn close_gone(
-    db: &mut PgConnection,
-    repository: &str,
-    commit: &str,
-    rules: &[String],
-    packages: &[String],
-) -> Result<(), Failure> {
+/// Closes the open reports whose rule and package are in no check. A group has the reports of each of its rules and packages.
+async fn close_gone(db: &mut PgConnection, repository: &str, commit: &str) -> Result<(), Failure> {
     sqlx::query!(
         "UPDATE reports SET state = 'closed', level = NULL, why = $2, reviewed_at = now()
            WHERE repository = $1 AND state IN ('initial', 'right')
-             AND (rule, package) NOT IN (SELECT * FROM UNNEST($3::TEXT[], $4::TEXT[]))",
+             AND NOT EXISTS (
+               SELECT FROM checks
+                 WHERE checks.repository = $1 AND checks.rules ? reports.rule AND checks.packages ? reports.package)",
         repository,
         format!("repolice does not look at this package with this rule at the commit {commit}."),
-        rules,
-        packages,
     )
     .execute(db)
     .await?;
@@ -605,16 +585,18 @@ async fn look(
         let fewest = if is_hint { looks } else { 0 };
         (row.failures(&failed) > 0, fewest, row.is_full, row.changed_at)
     });
-    let Some(Row { commit, check, is_full, .. }) = next else { return Ok(None) };
-    let base = if is_full {
+    let Some(Row { commit, check, is_full, is_new, .. }) = next else { return Ok(None) };
+    let base = if is_full || is_new {
         None
     } else {
-        let Check { rule, package, rule_hash, folders, .. } = &check;
+        let Check { rule, package, rule_hash, rules, packages, .. } = &check;
         let mut same =
             json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
-        // A look at a group that had not all these packages is no look before this one.
-        if !folders.is_empty() {
-            same["folders"] = json!(folders);
+        // A look at a group that had not all these rules or packages is no look before this one.
+        for (name, group) in [("rules", rules), ("packages", packages)] {
+            if !group.is_empty() {
+                same[name] = json!(group);
+            }
         }
         let before = job_queue::completed(db, repository, &LOOKS, &same).await?;
         let before = before.iter().map(Task::of).collect::<Result<Vec<_>, _>>()?;
@@ -665,11 +647,11 @@ pub async fn take(
         sqlx::query_as!(
             Report,
             r#"SELECT id, rule, package, file, code, sentence, fact, state, why, level AS "level: Level" FROM reports
-               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')
+               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND state IN ('initial', 'right')
                ORDER BY id"#,
             repository,
-            task.check.rule,
-            task.check.package,
+            task.check.all_rules(),
+            task.check.all_packages(),
         )
         .fetch_all(&mut *change)
         .await?
@@ -836,10 +818,10 @@ async fn looked(
             if is_change { touched.clone().unwrap_or_default() } else { [&*found, &*new].concat() };
         sqlx::query!(
             "UPDATE reports SET needs_review = true
-               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right') AND (id = ANY($4)) = $5",
+               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND state IN ('initial', 'right') AND (id = ANY($4)) = $5",
             repository,
-            rule,
-            package,
+            task.check.all_rules(),
+            task.check.all_packages(),
             &seen,
             is_change,
         )
@@ -854,7 +836,7 @@ async fn looked(
         sqlx::query!(
             "UPDATE checks SET suspected_by = CASE WHEN $5 THEN $4 ELSE suspected_by END,
                  hinted_by = CASE WHEN $5 THEN hinted_by ELSE array_append(hinted_by, $4) END,
-                 had_difference = had_difference OR ($5 AND $6)
+                 had_difference = had_difference OR ($5 AND $6), is_new = is_new AND NOT $5
                WHERE repository = $1 AND rule = $2 AND package = $3",
             repository,
             rule,
@@ -879,11 +861,11 @@ async fn looked(
     let mut reports = if moves {
         sqlx::query_scalar!(
             "SELECT id FROM reports
-               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state = 'initial' OR needs_review)
+               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND (state = 'initial' OR needs_review)
                ORDER BY id",
             repository,
-            rule,
-            package,
+            task.check.all_rules(),
+            task.check.all_packages(),
         )
         .fetch_all(&mut *db)
         .await?
@@ -912,15 +894,46 @@ async fn add_after(
     Ok(())
 }
 
+/// The rule, the package and the file of a place. Of a group, the AI says which rule, and writes the path from the root.
+fn where_is<'a>(
+    check: &'a Check,
+    Place { file, rule_name, .. }: &'a Place,
+) -> Result<(&'a str, &'a str, &'a str), String> {
+    let rule = match (&check.rules[..], rule_name) {
+        ([], _) => &check.rule,
+        (rules, Some(name)) if rules.contains(name) => name,
+        (rules, _) => {
+            return Err(format!(
+                "Your task has more than one rule, so each place needs `rule_name`: one of {}.",
+                rules.join(", ")
+            ));
+        }
+    };
+    if check.packages.is_empty() {
+        return Ok((rule, &check.package, file));
+    }
+    let within =
+        |package: &'a String| Some((package, file.strip_prefix(&**package)?.strip_prefix('/')?));
+    let (package, file) = check.packages.iter().find_map(within).ok_or_else(|| {
+        format!(
+            "`{file}` is in no package of your task. Write the path from the root of the repository, such as `{}/src/lib.rs`.",
+            check.packages[0]
+        )
+    })?;
+    Ok((rule, package, file))
+}
+
 /// Saves the places that are no report yet: the ids of the reports that were there, and those of the new ones.
 async fn save(
     db: &mut PgConnection,
     repository: &str,
-    Check { rule, package, .. }: &Check,
+    check: &Check,
     places: &[Place],
 ) -> Result<(Vec<i64>, Vec<i64>), Failure> {
     let (mut found, mut new) = (vec![], vec![]);
-    for Place { file, code, rule: sentence, fact } in places {
+    for place in places {
+        let Place { code, rule: sentence, fact, .. } = place;
+        let (rule, package, file) = where_is(check, place)?;
         // The same line and the same sentence are the same report. White space does not count.
         let old = sqlx::query_scalar!(
             r"SELECT id FROM reports
@@ -1050,7 +1063,7 @@ pub async fn is_known(
 ) -> Result<bool, Failure> {
     let is_known = sqlx::query_scalar!(
         r#"SELECT EXISTS (
-             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR package = $2)) AS "is_known!""#,
+             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR packages ? $2)) AS "is_known!""#,
         repository,
         package,
     );
@@ -1130,16 +1143,7 @@ fn check(kind: Kind, task: &Task, answer: &Answer) -> Result<(), String> {
             places.iter().try_for_each(|place| {
                 filled(&[&place.file, &place.code, &place.rule, &place.fact])
             })?;
-            let folders = &task.check.folders;
-            let is_in =
-                |file: &str| folders.iter().any(|folder| Path::new(file).starts_with(folder));
-            match places.iter().find(|place| !folders.is_empty() && !is_in(&place.file)) {
-                Some(Place { file, .. }) => Err(format!(
-                    "`{file}` is in no package of the group. Write the path from the root of the repository, such as `{}/src/lib.rs`.",
-                    folders[0]
-                )),
-                None => Ok(()),
-            }
+            places.iter().try_for_each(|place| where_is(&task.check, place).map(|_| ()))
         }
         (true, Answer::Outcomes(_)) => Err("A suspect or a hint task needs `found`.".to_owned()),
         (false, Answer::Outcomes(outcomes)) => {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, repository, package, rule, file, code, fact, state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS \"waits: Waits\" FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) <> $13\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n               AND ($3::TEXT IS NULL OR package = $3)\n               AND ($4::TEXT IS NULL OR rule = $4)\n               AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)\n               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $13 OR $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END\n               AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))\n               AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)\n             WINDOW of_package AS (PARTITION BY repository, package)\n             ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,\n               count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,\n               count(*) FILTER (WHERE state = 'right') OVER of_package DESC, package, state <> 'right',\n               array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id\n             LIMIT $7 OFFSET $8",
+  "query": "SELECT id, repository, package, rule, file, code, sentence, fact, state AS \"verdict: Verdict\", level AS \"level: Level\", why,\n                  found_at, reviewed_at,\n                  NOT EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS \"archived!\" FROM reports WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "sentence",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "sentence"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "fact",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "verdict: Verdict",
         "type_info": "Text",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "level: Level",
         "type_info": "Text",
         "origin": {
@@ -103,27 +114,48 @@
         }
       },
       {
-        "ordinal": 9,
-        "name": "waits: Waits",
+        "ordinal": 10,
+        "name": "why",
         "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "why"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "found_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "found_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "reviewed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "reviewed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "archived!",
+        "type_info": "Bool",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Text",
-        "Int8",
-        "Int8",
-        "Text",
-        "Text",
-        "Int8Array",
-        "TextArray",
-        "Bool"
+        "Int8"
       ]
     },
     "nullable": [
@@ -135,9 +167,13 @@
       false,
       false,
       false,
+      false,
+      true,
+      true,
+      false,
       true,
       null
     ]
   },
-  "hash": "41f54772b3087fa173d58274d2f24c9d44aa0174a02aac61adff559a2eceac91"
+  "hash": "42a36a33cae23f606c5399207acff547d8d3f79ca9df4fb0e12149cb3e167f04"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM reports\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state = 'initial' OR needs_review)\n               ORDER BY id",
+  "query": "SELECT id FROM reports\n               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND (state = 'initial' OR needs_review)\n               ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -18,13 +18,13 @@
     "parameters": {
       "Left": [
         "Text",
-        "Text",
-        "Text"
+        "TextArray",
+        "TextArray"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "edc20bbb89d8572ae657d67e3f56826e594ba714e229267a454ae4545ed81bb8"
+  "hash": "7726074876f8e7961186b69bbf0b2aa62e6025667c8a510f56975ff04a60f682"
 }

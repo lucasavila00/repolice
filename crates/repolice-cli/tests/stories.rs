@@ -218,7 +218,7 @@ fn small_packages_are_a_group_that_lint_asks_for() {
     };
     let config = |groups: &str| {
         let text = format!(
-            r#"{{ "workspaces": ["Cargo.toml"], "exclude": [], "work-groups": {groups} }}"#
+            r#"{{ "workspaces": ["Cargo.toml"], "exclude": [], "work-groups": {{ "packages": {groups} }} }}"#
         );
         repo.write("repolice.json", &text);
     };
@@ -245,15 +245,18 @@ fn small_packages_are_a_group_that_lint_asks_for() {
         serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
     let [check] = &sent["checks"]["checks"].as_array().unwrap()[..] else { panic!("{sent}") };
     assert_eq!(check["package"], "group:small");
-    assert_eq!(check["folders"], serde_json::json!(["crates/list", "crates/text"]));
+    assert_eq!(check["packages"], serde_json::json!(["crates/list", "crates/text"]));
     assert_eq!(check["package_hash"].as_str().unwrap().split(' ').count(), 2);
 
+    repo.write("repolice/rules/no-copy.md", RULE);
+    let both = r#"{ "workspaces": ["Cargo.toml"], "exclude": ["crates/list"], "work-groups": { "rules": { "good": ["no-panic", "no-copy"] } } }"#;
+    repo.write("repolice.json", both);
+    repo.commit();
+    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and groups.\n".to_owned()));
+
     for (groups, why) in [
-        (r#"{ "small": ["crates/list"] }"#, "needs two packages or more"),
-        (
-            r#"{ "small": ["crates/list", "crates/gone"] }"#,
-            "has `crates/gone`, which is no workspace member",
-        ),
+        (r#"{ "small": ["crates/list"] }"#, "needs two parts or more"),
+        (r#"{ "small": ["crates/list", "crates/gone"] }"#, "has `crates/gone`, which is not there"),
         (
             r#"{ "a": ["crates/list", "crates/text"], "b": ["crates/list", "crates/text"] }"#,
             "The group `b`",

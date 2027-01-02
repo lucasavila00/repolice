@@ -1,7 +1,6 @@
 //! The data of the pages with the reports. They only read.
 
 use chrono::{DateTime, Utc};
-use repolice_core::path_of;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -188,8 +187,6 @@ pub struct Finding {
     pub row: ReportRow,
     /// If repolice does not look at its package with its rule now.
     pub archived: bool,
-    /// The path of the file from the root of the repository.
-    pub path: String,
     /// The sentence of the rule.
     pub sentence: String,
     /// What the last review says.
@@ -235,10 +232,14 @@ pub async fn sums(
         r#"SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS "sentence!",
                   state AS "verdict: Verdict", level AS "level: Level",
                   ($4::TEXT[])[array_position($3::BIGINT[], id)] AS "waits: Waits",
-                  NOT EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) AS "archived!", count(*) AS "count!"
+                  NOT EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS "archived!", count(*) AS "count!"
              FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
-               AND ($5 OR EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)))
+               AND ($5 OR EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package))
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
              GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8"#,
         filled(repository),
@@ -262,7 +263,9 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
         r#"SELECT id, repository, package, rule, file, code, fact, state AS "verdict: Verdict", level AS "level: Level",
                   ($12::TEXT[])[array_position($11::BIGINT[], id)] AS "waits: Waits" FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
-               AND EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) <> $13
+               AND EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) <> $13
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
                AND ($3::TEXT IS NULL OR package = $3)
                AND ($4::TEXT IS NULL OR rule = $4)
@@ -301,7 +304,9 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
     let found = sqlx::query!(
         r#"SELECT id, repository, package, rule, file, code, sentence, fact, state AS "verdict: Verdict", level AS "level: Level", why,
                   found_at, reviewed_at,
-                  NOT EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) AS "archived!" FROM reports WHERE id = $1"#,
+                  NOT EXISTS (
+                    SELECT FROM checks
+                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS "archived!" FROM reports WHERE id = $1"#,
         id,
     )
     .fetch_optional(database)
@@ -316,7 +321,6 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
     };
     Ok(Some(Finding {
         archived: found.archived,
-        path: path_of(&found.package, &found.file),
         row: ReportRow {
             id: found.id,
             repository: found.repository,

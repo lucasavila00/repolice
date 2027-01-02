@@ -12,7 +12,6 @@ const STEPS: readonly (Waits | null | undefined)[] = ["first", "second", null];
 export const REPORTS: readonly Finding[] = found.map((report) => ({
   ...report,
   archived: false,
-  path: `${report.package}/${report.file}`,
   verdict: VERDICTS.find((verdict) => verdict === report.verdict) ?? "initial",
   // Some have no level yet.
   level: report.verdict === "right" ? LEVELS[report.id % 4] : null,

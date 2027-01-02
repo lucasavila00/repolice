@@ -152,10 +152,6 @@ export type Finding = {
  */
 archived: boolean, 
 /**
- * The path of the file from the root of the repository.
- */
-path: string, 
-/**
  * The sentence of the rule.
  */
 sentence: string, 

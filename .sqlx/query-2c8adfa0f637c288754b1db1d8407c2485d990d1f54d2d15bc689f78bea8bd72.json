@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS \"sentence!\",\n                  state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS \"waits: Waits\",\n                  NOT EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) AS \"archived!\", count(*) AS \"count!\"\n             FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($5 OR EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)))\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8",
+  "query": "SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS \"sentence!\",\n                  state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS \"waits: Waits\",\n                  NOT EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS \"archived!\", count(*) AS \"count!\"\n             FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND ($5 OR EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package))\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n             GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8",
   "describe": {
     "columns": [
       {
@@ -104,5 +104,5 @@
       null
     ]
   },
-  "hash": "19ccc6bd2184c13db63319be3e52684a8c9af522f86c653c709057644536d83e"
+  "hash": "2c8adfa0f637c288754b1db1d8407c2485d990d1f54d2d15bc689f78bea8bd72"
 }

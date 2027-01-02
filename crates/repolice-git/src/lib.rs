@@ -30,7 +30,8 @@ const RULES: &str = "repolice/rules";
 /// A git repository with a `repolice.json`.
 pub struct Repo {
     root: PathBuf,
-    units: Vec<Unit>,
+    config: Config,
+    packages: Vec<Unit>,
 }
 
 /// The answer of `cargo metadata`, only what repolice reads.
@@ -62,7 +63,7 @@ impl Repo {
         for workspace in &config.workspaces {
             members.extend(workspace_members(&root, *workspace)?);
         }
-        Ok(Self { units: config.units(members)?, root })
+        Ok(Self { packages: config.packages(members)?, config, root })
     }
 
     /// All the checks of the last commit.
@@ -74,20 +75,20 @@ impl Repo {
     }
 
     /// A pair with the hashes that git has for it in the last commit.
-    fn check(&self, pair: &Pair) -> Result<Check, String> {
-        let Unit { name, folders } = &pair.package;
-        let hashes: Vec<_> =
-            folders.iter().map(|folder| self.hash(&folder.0)).collect::<Result<_, _>>()?;
+    fn check(&self, Pair { rule, package }: &Pair) -> Result<Check, String> {
+        let hashes = |parts: &[String], path: fn(&str) -> String| {
+            let hashes: Result<Vec<_>, _> =
+                parts.iter().map(|part| self.hash(&path(part))).collect();
+            hashes.map(|hashes| hashes.join(" "))
+        };
+        let group = |unit: &Unit| if unit.parts.len() > 1 { unit.parts.clone() } else { vec![] };
         Ok(Check {
-            rule: pair.rule.clone(),
-            package: name.clone(),
-            rule_hash: self.hash(&rule_path(pair))?,
-            package_hash: hashes.join(" "),
-            folders: if folders.len() > 1 {
-                folders.iter().map(|folder| folder.0.clone()).collect()
-            } else {
-                vec![]
-            },
+            rule: rule.name.clone(),
+            package: package.name.clone(),
+            rule_hash: hashes(&rule.parts, rule_path)?,
+            package_hash: hashes(&package.parts, str::to_owned)?,
+            rules: group(rule),
+            packages: group(package),
         })
     }
 
@@ -95,7 +96,7 @@ impl Repo {
     pub fn sizes(&self) -> Result<Vec<(String, usize)>, String> {
         let size = |unit: &Unit| {
             let mut args = vec!["ls-files", "-z", "--"];
-            args.extend(unit.folders.iter().map(|folder| folder.0.as_str()));
+            args.extend(unit.parts.iter().map(String::as_str));
             let files = self.git(&args)?;
             // A link or a file that is deleted here has no text.
             let texts = files
@@ -103,7 +104,7 @@ impl Repo {
                 .filter_map(|file| fs::read_to_string(self.root.join(file)).ok());
             Ok((unit.name.clone(), texts.map(|text| text.lines().count()).sum()))
         };
-        self.units.iter().map(size).collect()
+        self.packages.iter().map(size).collect()
     }
 
     /// Stops when no branch of a remote has the last commit.
@@ -124,23 +125,20 @@ impl Repo {
             let rule = file
                 .strip_suffix(".md")
                 .ok_or(format!("{RULES}/{file} is not a rule: a rule is a .md file."))?;
-            rules.push(rule);
+            rules.push(rule.to_owned());
         }
+        let rules = self.config.rules(rules)?;
         let of_package = |package: &Unit| {
-            let pairs = rules
-                .iter()
-                .map(|rule| Pair { package: package.clone(), rule: (*rule).to_owned() });
-            pairs.collect::<Vec<_>>()
+            let pair = |rule: &Unit| Pair { package: package.clone(), rule: rule.clone() };
+            rules.iter().map(pair).collect::<Vec<_>>()
         };
-        Ok(self.units.iter().flat_map(of_package).collect())
+        Ok(self.packages.iter().flat_map(of_package).collect())
     }
 
     /// Stops when the rules or the packages are not as in the last commit: the hashes are those of git.
     fn check_committed(&self) -> Result<(), String> {
         let mut args = vec!["status", "--porcelain", "--", RULES];
-        args.extend(
-            self.units.iter().flat_map(|unit| &unit.folders).map(|folder| folder.0.as_str()),
-        );
+        args.extend(self.packages.iter().flat_map(|unit| &unit.parts).map(String::as_str));
         match self.git(&args)?.trim_end() {
             "" => Ok(()),
             changes => Err(format!(
@@ -160,8 +158,8 @@ impl Repo {
 }
 
 /// The path of the file of a rule.
-fn rule_path(pair: &Pair) -> String {
-    format!("{RULES}/{}.md", pair.rule)
+fn rule_path(rule: &str) -> String {
+    format!("{RULES}/{rule}.md")
 }
 
 /// The members of a workspace, as its own tool gives them. The package of the root is not one of them.

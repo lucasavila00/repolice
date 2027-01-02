@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, repository, package, rule, file, code, sentence, fact, state AS \"verdict: Verdict\", level AS \"level: Level\", why,\n                  found_at, reviewed_at,\n                  NOT EXISTS (SELECT FROM checks WHERE (checks.repository, checks.rule, checks.package) = (reports.repository, reports.rule, reports.package)) AS \"archived!\" FROM reports WHERE id = $1",
+  "query": "SELECT id, repository, package, rule, file, code, fact, state AS \"verdict: Verdict\", level AS \"level: Level\",\n                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS \"waits: Waits\" FROM reports\n             WHERE ($1::TEXT IS NULL OR repository = $1)\n               AND EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) <> $13\n               AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)\n               AND ($3::TEXT IS NULL OR package = $3)\n               AND ($4::TEXT IS NULL OR rule = $4)\n               AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)\n               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $13 OR $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END\n               AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))\n               AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)\n             WINDOW of_package AS (PARTITION BY repository, package)\n             ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,\n               count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,\n               count(*) FILTER (WHERE state = 'right') OVER of_package DESC, package, state <> 'right',\n               array_position(ARRAY['user', 'conflict', 'later'], level), rule, file, id\n             LIMIT $7 OFFSET $8",
   "describe": {
     "columns": [
       {
@@ -71,17 +71,6 @@
       },
       {
         "ordinal": 6,
-        "name": "sentence",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "sentence"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
         "name": "fact",
         "type_info": "Text",
         "origin": {
@@ -92,7 +81,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "verdict: Verdict",
         "type_info": "Text",
         "origin": {
@@ -103,7 +92,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "level: Level",
         "type_info": "Text",
         "origin": {
@@ -114,48 +103,27 @@
         }
       },
       {
-        "ordinal": 10,
-        "name": "why",
+        "ordinal": 9,
+        "name": "waits: Waits",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "why"
-          }
-        }
-      },
-      {
-        "ordinal": 11,
-        "name": "found_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "found_at"
-          }
-        }
-      },
-      {
-        "ordinal": 12,
-        "name": "reviewed_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "reviewed_at"
-          }
-        }
-      },
-      {
-        "ordinal": 13,
-        "name": "archived!",
-        "type_info": "Bool",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Int8Array",
+        "TextArray",
+        "Bool"
       ]
     },
     "nullable": [
@@ -167,13 +135,9 @@
       false,
       false,
       false,
-      false,
-      true,
-      true,
-      false,
       true,
       null
     ]
   },
-  "hash": "6de2d8498c8050c20fbd6e0f60202dbde5a8ec63a2a5628b902741df436505b8"
+  "hash": "edf8d2aa62df6781120b5abba558b01a57b14f940f99ece210310c485dbd7bb3"
 }

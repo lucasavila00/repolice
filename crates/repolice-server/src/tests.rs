@@ -46,7 +46,8 @@ fn check(rule: &str, package: &str, hash: &str) -> Check {
         package: package.to_owned(),
         rule_hash: format!("{rule}-{hash}"),
         package_hash: format!("{package}-1"),
-        folders: vec![],
+        rules: vec![],
+        packages: vec![],
     }
 }
 
@@ -65,6 +66,7 @@ fn place(file: &str) -> Place {
         file: file.to_owned(),
         code: "list[0]".to_owned(),
         rule: "A function never panics.".to_owned(),
+        rule_name: None,
         fact: "An empty list panics.".to_owned(),
     }
 }
@@ -1215,6 +1217,16 @@ async fn the_reports_of_a_package_or_a_rule_that_is_gone_close(database: PgPool)
     // Nobody looks at their checks.
     assert_eq!(hint(&database, THREE).await.unwrap().task.check.package, "crates/list");
     assert!(hint(&database, THREE).await.is_none());
+
+    // The package comes back with other code: a full look, so its closed report can open again.
+    let text = Check { package_hash: "new".to_owned(), ..check("no-panic", "crates/text", "1") };
+    push(&database, SHOP, "c4", &[check("no-panic", "crates/list", "1"), text]).await.unwrap();
+    let task = look(&database, ONE).await.unwrap();
+    assert_eq!((&*task.task.check.package, &task.task.base), ("crates/text", &None));
+    answer(&database, &task, found(vec![place("a.rs")])).await.unwrap();
+    let review = next(&database, None).await.unwrap();
+    agree(&database, &review, vec![right()]).await;
+    assert_eq!(right_files(&database).await, ["a.rs", "a.rs"]);
 }
 
 #[sqlx::test]
@@ -1337,31 +1349,47 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
 }
 
 #[sqlx::test]
-async fn one_task_looks_at_a_group_of_packages(database: PgPool) {
+async fn one_task_looks_at_a_group_of_rules_and_packages(database: PgPool) {
     tables(&database).await;
     push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
     looked(&database, vec![place("a.rs")]).await;
     let review = next(&database, None).await.unwrap();
     agree(&database, &review, vec![right()]).await;
 
-    // The reports of a package go with it into its group, which has a full look.
-    let group = |packages: &[&str]| {
-        let folders = packages.iter().map(|one| (*one).to_owned()).collect();
-        Check { folders, package_hash: packages.join(" "), ..check("no-panic", "group:small", "1") }
+    // A report keeps its rule and its package. The group has a full look.
+    let list = |names: &[&str]| names.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+    let group = |packages: &[&str]| Check {
+        rules: list(&["no-copy", "no-panic"]),
+        packages: list(packages),
+        package_hash: packages.join(" "),
+        ..check("group:good", "group:small", "1")
     };
     let two = group(&["crates/list", "crates/text"]);
     assert_eq!(push(&database, SHOP, "c2", from_ref(&two)).await.unwrap(), 1);
-    assert_eq!(right_files(&database).await, ["crates/list/a.rs"]);
+    assert_eq!(right_files(&database).await, ["a.rs"]);
     let task = look(&database, ONE).await.unwrap();
     assert_eq!(task.task.base, None);
     let text = told(SHOP, &task).unwrap();
-    assert!(text.contains("Packages of the group: crates/list, crates/text\n"), "{text}");
-    let refused = answer(&database, &task, found(vec![place("a.rs")])).await.unwrap_err();
-    assert!(refused.contains("`crates/list/src/lib.rs`"), "{refused}");
-    let places = vec![place("crates/list/a.rs"), place("crates/text/b.rs")];
+    let head = "Rule: repolice/rules/no-copy.md, repolice/rules/no-panic.md\nPackage: crates/list, crates/text\n";
+    assert!(text.contains(head) && text.contains("This task is a group"), "{text}");
+    let of = |rule: &str, file: &str| Place { rule_name: Some(rule.to_owned()), ..place(file) };
+    for (wrong, why) in [
+        (place("crates/list/a.rs"), "one of no-copy, no-panic"),
+        (of("no-loop", "crates/list/a.rs"), "one of no-copy, no-panic"),
+        (of("no-panic", "a.rs"), "`crates/list/src/lib.rs`"),
+        (of("no-panic", "crates/listed/a.rs"), "`crates/list/src/lib.rs`"),
+    ] {
+        let refused = answer(&database, &task, found(vec![wrong])).await.unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
+    let places = vec![of("no-panic", "crates/list/a.rs"), of("no-copy", "crates/text/b.rs")];
     answer(&database, &task, found(places)).await.unwrap();
     let review = next(&database, None).await.unwrap();
-    assert_eq!(files(&review), ["crates/text/b.rs"]);
+    let [report] = &review.reports[..] else { panic!("{:?}", review.reports) };
+    assert_eq!(
+        (&*report.rule, &*report.package, &*report.file),
+        ("no-copy", "crates/text", "b.rs")
+    );
     let text = told(SHOP, &review).unwrap();
     let judgements = "crates/list/repolice-judgements.md, crates/text/repolice-judgements.md";
     assert!(text.contains(judgements), "{text}");
@@ -1371,12 +1399,18 @@ async fn one_task_looks_at_a_group_of_packages(database: PgPool) {
     let changed = Check { package_hash: "new".to_owned(), ..two };
     push(&database, SHOP, "c3", &[changed]).await.unwrap();
     let task = look(&database, ONE).await.unwrap();
+    assert_eq!(task.reports.len(), 2);
     let text = told(SHOP, &task).unwrap();
     assert!(text.contains("git diff c2 c3 -- crates/list crates/text\n"), "{text}");
     answer(&database, &task, found(vec![])).await.unwrap();
-    let three = group(&["crates/list", "crates/math", "crates/text"]);
-    push(&database, SHOP, "c4", &[three]).await.unwrap();
+    push(&database, SHOP, "c4", &[group(&["crates/list", "crates/math", "crates/text"])])
+        .await
+        .unwrap();
     assert_eq!(look(&database, ONE).await.unwrap().task.base, None);
+
+    // Without the group, the reports are still there. One whose package is out closes.
+    push(&database, SHOP, "c5", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    assert_eq!(right_files(&database).await, ["a.rs"]);
 }
 
 /// The migration runs on the jobs of a real queue: nothing of them is lost.
@@ -1688,8 +1722,8 @@ async fn each_call_is_in_the_log_with_no_secret(database: PgPool) {
 #[sqlx::test]
 async fn an_ai_reads_the_reports_of_one_package_at_a_time(database: PgPool) {
     tables(&database).await;
-    let checks = ["few", "many", "none", "waits"].map(|package| check("no-panic", package, "1"));
-    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let of = |rule: &str| ["few", "many", "none", "waits"].map(|package| check(rule, package, "1"));
+    push(&database, SHOP, "c1", &[of("no-panic"), of("a-goal")].concat()).await.unwrap();
     let add = async |package: &str, rule: &str, count: i32, size: i32, is_right: bool| {
         let sql = "INSERT INTO reports (repository, rule, package, file, code, sentence, fact, state, why, reviewed_at)
             SELECT $1, $2, $3, concat(at % 7, '.rs'), 'x', 'y', repeat('z', $5), CASE WHEN $6 THEN 'right' ELSE 'initial' END,
