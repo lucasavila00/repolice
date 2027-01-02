@@ -7,6 +7,27 @@ settings:
 importers:
 
   .:
+    devDependencies:
+      '@beff/repolice-cli':
+        specifier: workspace:*
+        version: link:packages/repolice-cli
+
+  packages/repolice-cli:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+      oxfmt:
+        specifier: ^0.80.0
+        version: 0.80.0
+      oxlint:
+        specifier: ^1.95.0
+        version: 1.100.0(oxlint-tsgolint@7.1.2000)
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+
+  packages/repolice-web:
     dependencies:
       '@beff/client':
         specifier: ^1.0.1

@@ -3,6 +3,6 @@
 # compile Rust and load the computer. Agents must not use `git push --no-verify`.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 unset $(git rev-parse --local-env-vars)
-cargo fmt --all --check && pnpm --silent --dir packages/repolice-web run check && exit 0
+cargo fmt --all --check && pnpm --silent run check && exit 0
 echo "pre-push: the push stopped. Correct the errors above, then push again." >&2
 exit 1
