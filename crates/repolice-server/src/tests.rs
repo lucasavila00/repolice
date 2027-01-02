@@ -787,6 +787,15 @@ async fn each_model_looks_at_what_changed_after_its_own_last_look(database: PgPo
     let second = suspect("c2", "r1").await;
     let text = told(SHOP, &second).unwrap();
     assert!(text.contains("Difference: git diff c1 c2 -- crates/list\n"), "{text}");
+    // Each task has a folder of its own, with the files of its commit.
+    let folder = |task: &Taken, commit: &str| {
+        let text = told(SHOP, task).unwrap();
+        let (_, rest) = text.split_once("git worktree add --detach ").unwrap();
+        let (folder, rest) = rest.split_once(' ').unwrap();
+        assert!(rest.starts_with(&format!("{commit}\n")) && text.contains("-exec rm -rf '{}' +"));
+        folder.to_owned()
+    };
+    assert_ne!(folder(&first, "c1"), folder(&second, "c2"));
     assert!(text.contains(r#""file": "a.rs""#), "{text}");
     // The other model never looked at this package.
     let other = hint(&database, TWO).await.unwrap();

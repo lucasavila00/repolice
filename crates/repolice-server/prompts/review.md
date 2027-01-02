@@ -2,7 +2,7 @@
 
 repolice is a linter. Its rules are free-form text, so a model does the matching. A cheap model gave places of one package that can break a rule. Each one is a report. You say for each report if it is right. **You correct nothing:** change no file, and write no pull request and no issue.
 
-The lines above this text name the rule (a file), the package (a folder), the commit, the judgements and the reports. Read the files of that commit.
+The lines above this text name the rule (a file), the package (a folder), the commit, the judgements and the reports. Read the files in the folder of this task.
 
 | What you find | Your outcome |
 | --- | --- |
@@ -23,7 +23,7 @@ The rule is only for the code of the product. It is not for tests, stories, benc
 1. Read the rule, all the reports together, and the code around them.
 2. Read the judgements. The repository writes there why some code is right as it is. The file is free text, and can be missing. A judgement is good when its reason is true in the code now and is about this report. "We do not want to correct it" with no reason is not good: the report stays `right`, and you say why the judgement is not good.
 3. Check the `fact` of each report in the code: it can be wrong.
-   - For what the program does: find the input and follow it through the code, or run it. To build it or to write a test, first copy the repository to a temporary folder, and work only there: other agents read this checkout now.
+   - For what the program does: find the input and follow it through the code, or run it. You can build it or write a test in the folder of this task, because no other agent uses it. Your own changes there are no part of the code that you review.
    - For what a package has: search the files that use the thing.
    - For a thing that is in more than one place: search the full repository. Name in `right` each place that the report does not have, because a correction that misses one does not reach the goal.
 4. Before you say `right`, try to show that the report is wrong. Does an earlier check, a type error or the compiler stop it? Do the docs that a user reads or a decision (ADR) say that it is right as it is? Then read "These do not break the rule" line by line, and take the line that is nearest to the report. When it fits, the report is `wrong`. When it does not fit, quote it in your `right`, and say what is different. When something speaks against the report and you still say `right`, name it, and say why it is not enough.

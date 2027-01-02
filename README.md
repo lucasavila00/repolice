@@ -49,11 +49,11 @@ What the AI needs for each one:
 | Step | What it reads | What it runs |
 | --- | --- | --- |
 | Push | A checkout at the newest commit of the main branch | git and `repolice push` |
-| Suspect, hint | A checkout that has the commit of the task | Searches and git |
-| Review, decide | The same | Searches and git. It can also run the code, in a temporary copy |
+| Suspect, hint | The files of the commit of the task, in a folder of its own | Searches and git |
+| Review, decide | The same | Searches and git. It can also run the code in this folder |
 | Show the reports | Nothing | Nothing |
 
-No step changes the checkout. So all the subagents can use the same one, with no worktree and no virtual machine. Do not go to another commit there while they work. An AI that runs commands with nobody who looks is safer in a virtual machine or a container: this is your choice.
+All the subagents can start in the same checkout, at any commit. The prompt of each task says how to make a worktree in `/tmp/repolice` with the commit of the task, and how to remove it at the end. So you can push at any time, and you do nothing in the checkout after it. A task that stops badly leaves its folder, and a later task removes it after three hours: an AI has a task for two hours at most. An AI that runs commands with nobody who looks is safer in a virtual machine or a container: this is your choice.
 
 The AI needs the program `repolice` only for the push. It needs git and Rust:
 

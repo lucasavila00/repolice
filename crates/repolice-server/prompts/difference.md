@@ -1,6 +1,6 @@
 # The change
 
-The package had a check at the commit `Before`. This task is about what changed after it: the output of `Difference`, which you run at the root of the repository. The text after this part says how to do a check, and this part says what is different here.
+The package had a check at the commit `Before`. This task is about what changed after it: the output of `Difference`, which you run in the folder of this task. The text after this part says how to do a check, and this part says what is different here.
 
 - **Read the difference first**, and then the full files that it changes. When git does not have the commit `Before`, get it with `git fetch origin` and its name. When this does not work, leave out this part and check the full package.
 - **The summary** says what the change does and how, with the names of the code. It answers the questions of the rule for each thing that the change adds, moves or removes.
