@@ -14,8 +14,8 @@
 //! | --- | --- |
 //! | `open` | It finds the packages of the checkout at a folder |
 //! | `checks` | It gives each rule and package of the last commit, with their hashes of git |
-//! | `pairs` | It gives each rule and package, or group of packages |
-//! | `sizes` | It gives each package or group, with its number of lines |
+//! | `pairs` | It gives each rule and package, or batch of packages |
+//! | `sizes` | It gives each package or batch, with its number of lines |
 //! | `check_pushed` | It stops when no remote has the last commit: who does a check must be able to read it |
 
 use std::fs;
@@ -81,18 +81,18 @@ impl Repo {
                 parts.iter().map(|part| self.hash(&path(part))).collect();
             hashes.map(|hashes| hashes.join(" "))
         };
-        let group = |unit: &Unit| if unit.parts.len() > 1 { unit.parts.clone() } else { vec![] };
+        let batch = |unit: &Unit| if unit.parts.len() > 1 { unit.parts.clone() } else { vec![] };
         Ok(Check {
             rule: rule.name.clone(),
             package: package.name.clone(),
             rule_hash: hashes(&rule.parts, rule_path)?,
             package_hash: hashes(&package.parts, str::to_owned)?,
-            rules: group(rule),
-            packages: group(package),
+            rules: batch(rule),
+            packages: batch(package),
         })
     }
 
-    /// Each package or group, and how many lines its files have: those that git knows and that are text.
+    /// Each package or batch, and how many lines its files have: those that git knows and that are text.
     pub fn sizes(&self) -> Result<Vec<(String, usize)>, String> {
         let size = |unit: &Unit| {
             let mut args = vec!["ls-files", "-z", "--"];

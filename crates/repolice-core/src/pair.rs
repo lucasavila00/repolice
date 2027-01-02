@@ -14,10 +14,10 @@ impl Display for Package {
     }
 }
 
-/// One side of a check: a rule or a package, or a group of them.
+/// One side of a check: a rule or a package, or a batch of them.
 #[derive(Clone)]
 pub struct Unit {
-    /// The name of the rule or the path of the package. Of a group, `group:` and its name.
+    /// The name of the rule or the path of the package. Of a batch, `batch:` and its name.
     pub name: String,
     /// The rules or the packages.
     pub parts: Vec<String>,
@@ -25,9 +25,9 @@ pub struct Unit {
 
 /// The two sides of a check.
 pub struct Pair {
-    /// The rule, or the group of rules.
+    /// The rule, or the batch of rules.
     pub rule: Unit,
-    /// The package, or the group of packages.
+    /// The package, or the batch of packages.
     pub package: Unit,
 }
 
@@ -35,29 +35,29 @@ pub struct Pair {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
-    /// The name of the rule, which is that of its file in `repolice/rules` with no `.md`, or of a group of rules.
+    /// The name of the rule, which is that of its file in `repolice/rules` with no `.md`, or of a batch of rules.
     pub rule: String,
-    /// The path of the package, or the name of a group of packages.
+    /// The path of the package, or the name of a batch of packages.
     pub package: String,
-    /// The hash of the file of the rule. Of a group, those of all its rules.
+    /// The hash of the file of the rule. Of a batch, those of all its rules.
     pub rule_hash: String,
-    /// The hash of the folder of the package. Of a group, those of all its packages.
+    /// The hash of the folder of the package. Of a batch, those of all its packages.
     pub package_hash: String,
-    /// Only of a group of rules: their names.
+    /// Only of a batch of rules: their names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
-    /// Only of a group of packages: their paths.
+    /// Only of a batch of packages: their paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<String>,
 }
 
 impl Check {
-    /// Its rules: one, or those of the group.
+    /// Its rules: one, or those of the batch.
     pub fn all_rules(&self) -> &[String] {
         if self.rules.is_empty() { from_ref(&self.rule) } else { &self.rules }
     }
 
-    /// Its packages: one, or those of the group.
+    /// Its packages: one, or those of the batch.
     pub fn all_packages(&self) -> &[String] {
         if self.packages.is_empty() { from_ref(&self.package) } else { &self.packages }
     }

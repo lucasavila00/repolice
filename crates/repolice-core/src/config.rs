@@ -14,14 +14,14 @@ pub struct Config {
     /// The packages that no rule looks at.
     exclude: Vec<Package>,
     /// What one task looks at together.
-    #[serde(default, rename = "work-groups")]
-    groups: Groups,
+    #[serde(default)]
+    batching: Batching,
 }
 
-/// The groups, by their name. The two parts are the two sides of a check.
+/// The batches, by their name. The two parts are the two sides of a check.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Groups {
+struct Batching {
     /// Small packages.
     packages: BTreeMap<String, Vec<String>>,
     /// Rules with questions that are near to each other.
@@ -45,7 +45,7 @@ impl Config {
         serde_json::from_str(text).map_err(|error| format!("repolice.json is wrong: {error}."))
     }
 
-    /// What the rules look at: each group of packages, and each other one of the workspace members `members` that is not excluded.
+    /// What the rules look at: each batch of packages, and each other one of the workspace members `members` that is not excluded.
     pub fn packages(&self, mut members: Vec<Package>) -> Result<Vec<Unit>, String> {
         if let Some(package) = self.exclude.iter().find(|package| !members.contains(package)) {
             return Err(format!(
@@ -55,36 +55,36 @@ impl Config {
         members.retain(|member| !self.exclude.contains(member));
         members.sort();
         members.dedup();
-        units(&self.groups.packages, members.into_iter().map(|member| member.0).collect())
+        units(&self.batching.packages, members.into_iter().map(|member| member.0).collect())
     }
 
-    /// Each group of rules, and each other one of `rules`.
+    /// Each batch of rules, and each other one of `rules`.
     pub fn rules(&self, rules: Vec<String>) -> Result<Vec<Unit>, String> {
-        units(&self.groups.rules, rules)
+        units(&self.batching.rules, rules)
     }
 }
 
-/// Each group, and each one of `all` that is in none.
+/// Each batch, and each one of `all` that is in none.
 fn units(
-    groups: &BTreeMap<String, Vec<String>>,
+    batches: &BTreeMap<String, Vec<String>>,
     mut all: Vec<String>,
 ) -> Result<Vec<Unit>, String> {
     let mut units = Vec::new();
-    for (name, parts) in groups {
+    for (name, parts) in batches {
         if parts.len() < 2 {
-            return Err(format!("The group `{name}` of repolice.json needs two parts or more."));
+            return Err(format!("The batch `{name}` of repolice.json needs two parts or more."));
         }
         let mut parts = parts.clone();
         parts.sort();
         for part in &parts {
-            // It goes away, so a second group cannot have it.
+            // It goes away, so a second batch cannot have it.
             let at = all.iter().position(|one| one == part).ok_or(format!(
-                "The group `{name}` of repolice.json has `{part}`, which is not there, or is excluded, or is in a group already. \
+                "The batch `{name}` of repolice.json has `{part}`, which is not there, or is excluded, or is in a batch already. \
                  Correct it or delete it."
             ))?;
             all.remove(at);
         }
-        units.push(Unit { name: format!("group:{name}"), parts });
+        units.push(Unit { name: format!("batch:{name}"), parts });
     }
     units.extend(all.into_iter().map(|one| Unit { name: one.clone(), parts: vec![one] }));
     Ok(units)

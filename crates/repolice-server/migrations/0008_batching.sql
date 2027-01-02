@@ -1,5 +1,5 @@
--- One check can be about a group of rules and a group of packages. `rule` and `package` are then `group:<name>`. These lists of JSON
--- have the rules and the packages of each check, also of one that has no group. A report always has its own rule and package.
+-- One check can be about a batch of rules and a batch of packages. `rule` and `package` are then `batch:<name>`. These lists of JSON
+-- have the rules and the packages of each check, also of one that has no batch. A report always has its own rule and package.
 ALTER TABLE checks ADD COLUMN rules JSONB, ADD COLUMN packages JSONB;
 UPDATE checks SET rules = jsonb_build_array(rule), packages = jsonb_build_array(package);
 ALTER TABLE checks ALTER COLUMN rules SET NOT NULL, ALTER COLUMN packages SET NOT NULL;

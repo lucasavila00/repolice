@@ -449,7 +449,7 @@ pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
         packages.join(", "),
     );
     if rules.len() > 1 || packages.len() > 1 {
-        text += include_str!("../prompts/group.md");
+        text += include_str!("../prompts/batch.md");
         text += "\n";
     }
     text += &format!(include_str!("../prompts/files.md"), commit = commit, folder = folder(ticket));

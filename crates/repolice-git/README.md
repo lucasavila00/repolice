@@ -16,8 +16,8 @@ A checkout of a repository that uses repolice: what git, cargo and pnpm say abou
 | --- | --- |
 | `open` | It finds the packages of the checkout at a folder |
 | `checks` | It gives each rule and package of the last commit, with their hashes of git |
-| `pairs` | It gives each rule and package, or group of packages |
-| `sizes` | It gives each package or group, with its number of lines |
+| `pairs` | It gives each rule and package, or batch of packages |
+| `sizes` | It gives each package or batch, with its number of lines |
 | `check_pushed` | It stops when no remote has the last commit: who does a check must be able to read it |
 
 <!-- cargo-rdme end -->

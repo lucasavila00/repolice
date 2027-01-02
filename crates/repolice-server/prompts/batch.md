@@ -1,4 +1,4 @@
-**This task is a group: more than one rule, more than one package, or the two.** The names are in the lines above.
+**This task is a batch: more than one rule, more than one package, or the two.** The names are in the lines above.
 
 - Read each rule in full before you read the code. Then read the code of each package one time, with all the rules in mind.
 - Do each step of this text for each rule and for each package. A place for one rule is no reason to stop the search for another one.
