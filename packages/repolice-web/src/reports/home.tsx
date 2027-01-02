@@ -32,7 +32,10 @@ export function Home({
       />
     );
   }
-  const rows = list.map((one) => ({ ...one, of: counts(sums.filter(({ repository }) => repository === one.name)) }));
+  const rows = list.map((one) => {
+    const some = sums.filter(({ repository }) => repository === one.name);
+    return { ...one, of: counts(some), disagree: total(counts(some.filter(({ waits }) => waits === "decision"))) };
+  });
   const most = Math.max(1, ...rows.map(({ of }) => total(of)));
   return (
     <>
@@ -46,12 +49,12 @@ export function Home({
               <Table.Head className="text-right">Checked</Table.Head>
               <Table.Head className="text-right">Not reviewed</Table.Head>
               <Table.Head className="text-right">Were right</Table.Head>
-              <Table.Head className="text-right">Need a suspect look</Table.Head>
+              <Table.Head className="text-right">Wait for a look</Table.Head>
               <Table.Head className="text-right">Open tasks</Table.Head>
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {rows.map(({ name, isPaused, needLook, openTasks, of }) => {
+            {rows.map(({ name, isPaused, needLook, openTasks, of, disagree }) => {
               const percent = rightPercent(of);
               return (
                 <Table.Row key={name}>
@@ -66,6 +69,16 @@ export function Home({
                         {name}
                       </InertiaLink>
                       {isPaused && <Badge variant="warning">Paused</Badge>}
+                      {disagree > 0 && (
+                        <InertiaLink
+                          capabilities={capabilities}
+                          to="/reports"
+                          search={{ repository: name, waits: "decision" }}
+                          className="text-[13px] whitespace-nowrap text-kumo-link underline"
+                        >
+                          Reviews disagree: {thousands(disagree)}
+                        </InertiaLink>
+                      )}
                     </span>
                   </Table.Cell>
                   <Table.Cell>

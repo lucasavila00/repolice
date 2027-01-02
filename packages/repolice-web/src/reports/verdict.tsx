@@ -1,7 +1,7 @@
-// The verdicts and the levels of a report: their words, their colours and their sums.
+// The verdicts, the levels and the next steps of a report: their words, their colours and their sums.
 import { Badge, ChartPalette } from "@cloudflare/kumo";
 
-import type { Level, Sum, Verdict } from "../contract.ts";
+import type { Level, LevelFind, ReportRow, Sum, Verdict, Waits } from "../contract.ts";
 
 /** Each verdict, in the order of the page. */
 export const VERDICTS: readonly Verdict[] = ["right", "initial", "closed", "wrong"];
@@ -15,23 +15,79 @@ const WORDS: Readonly<Record<Verdict, readonly [word: string, look: "error" | "n
 
 export const word = (verdict: Verdict): string => WORDS[verdict][0];
 
-export function VerdictBadge({ verdict }: { readonly verdict: Verdict }) {
+/** `name`: another word for it, because what one review says is no checked report. */
+export function VerdictBadge({
+  verdict,
+  name,
+}: {
+  readonly verdict: Verdict;
+  readonly name?: string | null | undefined;
+}) {
   return (
     <Badge variant={WORDS[verdict][1]} appearance="dot">
-      {word(verdict)}
+      {name ?? word(verdict)}
     </Badge>
   );
 }
 
+/** Each step that a report can wait for, in their order: its name, and what it says. */
+export const WAITS: Readonly<Record<Waits, readonly [word: string, text: string]>> = {
+  first: ["Waits for first review", "An AI says if the report is right."],
+  second: ["Waits for second review", "One review is done. Another model does the second one."],
+  decision: ["Reviews disagree", "The two reviews do not say the same. A stronger model decides."],
+};
+
+export const STEPS: readonly Waits[] = ["first", "second", "decision"];
+
+/** Where a report is: its verdict, and what it waits for. */
+export function Status({ row: { verdict, waits } }: { readonly row: Pick<ReportRow, "verdict" | "waits"> }) {
+  return (
+    <>
+      {/* With a next step, "Not reviewed" says nothing more, and is not true after the first review. */}
+      {(verdict !== "initial" || waits == null) && <VerdictBadge verdict={verdict} />}
+      {waits != null && (
+        <span title={WAITS[waits][1]}>
+          <Badge
+            variant={waits === "decision" ? "info" : "neutral"}
+            // The colour of this one fills it, because it waits for a stronger model.
+            appearance={waits === "decision" ? "filled" : "dot"}
+          >
+            {WAITS[waits][0]}
+          </Badge>
+        </span>
+      )}
+    </>
+  );
+}
+
 const LEVELS: Readonly<Record<Level, readonly [word: string, text: string]>> = {
-  user: ["User", "A person gets a wrong result today, or a text that does not help them."],
-  conflict: ["Conflict", "Two places can give different results today, or a text says a thing that is not true."],
-  later: ["Later", "Nothing is wrong today. It goes wrong only when somebody changes the code."],
+  user: ["Wrong for a person", "A person gets a wrong result today, or a text that does not help them."],
+  conflict: [
+    "Conflict in the code",
+    "Two places can give different results today, or a text says a thing that is not true.",
+  ],
+  later: ["Can go wrong later", "Nothing is wrong today. It goes wrong only when somebody changes the code."],
 };
 
 /** The level of a checked report: its name, and what it says. */
 export const levelWords = (level: Level | null | undefined): readonly [word: string, text: string] =>
-  level == null ? ["Not known yet", "The next review gives the level."] : LEVELS[level];
+  level == null ? ["Importance not known", "The next review gives the level."] : LEVELS[level];
+
+/** The levels as the filter has them, the most important one first. */
+export const LEVEL_FINDS: readonly LevelFind[] = ["user", "conflict", "later", "unknown"];
+
+export const levelOf = (find: LevelFind): Level | null | undefined => (find === "unknown" ? null : find);
+
+/** The level of a checked report. The colour shows the important ones. */
+export function LevelText({ level }: { readonly level: Level | null | undefined }) {
+  const [name, text] = levelWords(level);
+  const look = { user: "font-semibold text-kumo-danger", conflict: "font-semibold text-kumo-warning", later: "" };
+  return (
+    <span title={text} className={`text-[13px] ${(level != null && look[level]) || "text-kumo-subtle"}`}>
+      {name}
+    </span>
+  );
+}
 
 const COLORS: Readonly<Record<Verdict, (isDark: boolean) => string>> = {
   right: (isDark) => ChartPalette.categorical(0, isDark),

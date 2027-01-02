@@ -1,5 +1,5 @@
 // The example data. The reports are those of a real run on aula, in reports.json.
-import type { Board, Call, Calls, Finding, Level, List, Sum, Verdict } from "../src/contract.ts";
+import type { Board, Call, Calls, Finding, Level, List, Review, Sum, Verdict, Waits } from "../src/contract.ts";
 import { VERDICTS } from "../src/reports/verdict.tsx";
 import found from "./reports.json";
 
@@ -7,13 +7,71 @@ const NOW = Date.parse("2027-01-01T15:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
 
 const LEVELS: readonly Level[] = ["user", "conflict", "later"];
+const STEPS: readonly (Waits | null | undefined)[] = ["first", "second", null];
 
 export const REPORTS: readonly Finding[] = found.map((report) => ({
   ...report,
   verdict: VERDICTS.find((verdict) => verdict === report.verdict) ?? "initial",
   // Some have no level yet.
   level: report.verdict === "right" ? LEVELS[report.id % 4] : null,
+  waits: report.verdict === "initial" ? STEPS[report.id % 3] : null,
+  reviews: [],
 }));
+
+/** Two reviews that do not agree. */
+const REVIEWS: readonly Review[] = [
+  {
+    verdict: "right",
+    level: "conflict",
+    why: "`redraw` builds its own chapter, and the README says that there is only one. So the two tables of `main.rs` do not compare.",
+    model: "deepseek-v4.1-flash-1214",
+  },
+  {
+    verdict: "wrong",
+    level: null,
+    why: "The README refuses a second chapter for the same measure. `redraw` measures another thing, and its table says so.",
+    model: "glm-5.3-flash",
+  },
+];
+
+/** The reports with this verdict wait for a decision. */
+export const disagreed = (verdict: Verdict): readonly Finding[] =>
+  REPORTS.filter((report) => report.verdict === verdict).map((report) => ({
+    ...report,
+    waits: "decision",
+    reviews: REVIEWS,
+  }));
+
+/** As many reports as the real repository had: most of them have no level and no review yet. */
+export const MANY: readonly Finding[] = (
+  [
+    [1, "right", "user", null],
+    [9, "right", "conflict", null],
+    [93, "right", "later", null],
+    [262, "right", null, null],
+    [214, "initial", null, "first"],
+    [131, "initial", null, "second"],
+    [9, "initial", null, "decision"],
+    [22, "closed", null, null],
+    [141, "wrong", null, null],
+  ] as const
+).flatMap(([count, verdict, level, waits], kind) =>
+  Array.from({ length: count }, (_, index) => REPORTS[(index * 7 + kind) % REPORTS.length]).flatMap((report, index) =>
+    report == null
+      ? []
+      : [
+          {
+            ...report,
+            id: 1000 * (kind + 1) + index,
+            verdict,
+            level,
+            waits,
+            why: verdict === "initial" ? null : report.why,
+            reviews: waits === "decision" ? REVIEWS : [],
+          },
+        ],
+  ),
+);
 
 /** Another repository. It has rules with the same names, and they are not the same rules. */
 export const SHOP: readonly Finding[] = REPORTS.slice(0, 14).map((report, index) => ({
@@ -26,21 +84,37 @@ export const SHOP: readonly Finding[] = REPORTS.slice(0, 14).map((report, index)
 export const REPOSITORIES: readonly string[] = ["acme/shop", "lucasavila00/aula"];
 
 export const unreviewed = (reports: readonly Finding[]): readonly Finding[] =>
-  reports.map((report) => ({ ...report, verdict: "initial", level: null, why: null, reviewedAt: null }));
+  reports.map((report) => ({
+    ...report,
+    verdict: "initial",
+    level: null,
+    waits: "first",
+    why: null,
+    reviewedAt: null,
+  }));
 
-/** As the server does it: one sum for each package, sentence, verdict and level. */
+/** As the server does it: one sum for each package, sentence, verdict, level and next step. */
 export function sums(reports: readonly Finding[]): readonly Sum[] {
   const first = (sentence: string): string => (sentence.split(". ")[0] ?? "").replace(/\.$/, "");
   const key = (report: Finding): string =>
-    [report.repository, report.package, report.rule, first(report.sentence), report.verdict, report.level].join("|");
+    [
+      report.repository,
+      report.package,
+      report.rule,
+      first(report.sentence),
+      report.verdict,
+      report.level,
+      report.waits,
+    ].join("|");
   return [...Map.groupBy(reports, key).values()].flatMap((group) =>
-    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict, level }) => ({
+    group.slice(0, 1).map(({ repository, package: name, rule, sentence, verdict, level, waits }) => ({
       repository,
       package: name,
       rule,
       sentence: first(sentence),
       verdict,
       level,
+      waits,
       count: group.length,
     })),
   );

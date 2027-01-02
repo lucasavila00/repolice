@@ -7,7 +7,21 @@ import { thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Find, List, ReportRow, Sum, Verdict } from "../contract.ts";
-import { type Counts, VERDICTS, VerdictBadge, counts, levelWords, open, word } from "./verdict.tsx";
+import {
+  type Counts,
+  LEVEL_FINDS,
+  LevelText,
+  STEPS,
+  Status,
+  VERDICTS,
+  WAITS,
+  counts,
+  levelOf,
+  levelWords,
+  open,
+  total,
+  word,
+} from "./verdict.tsx";
 
 const isSet = (text: string | null | undefined): text is string => text != null && text !== "";
 
@@ -15,12 +29,16 @@ const isSet = (text: string | null | undefined): text is string => text != null 
 const filled = (find: Find): Find =>
   Object.fromEntries(Object.entries(find).filter(([, value]) => value != null && value !== ""));
 
-/** If the sum is one of `find`. `but` is a filter that does not count, for the choices of that filter. */
-function fits(sum: Sum, find: Find, but?: "package" | "rule" | null | undefined): boolean {
-  return (["package", "rule", "sentence"] as const).every(
-    (name) => name === but || !isSet(find[name]) || find[name] === sum[name],
+/** If the sum is one of `find`, with no look at the verdict. `but` is a filter that does not count, for the choices of that filter. */
+function fits(sum: Sum, find: Find, but?: "package" | "rule" | "level" | "waits" | null | undefined): boolean {
+  const level = sum.verdict === "right" ? (sum.level ?? "unknown") : null;
+  const of = { ...sum, level };
+  return (["package", "rule", "sentence", "level", "waits"] as const).every(
+    (name) => name === but || !isSet(find[name]) || find[name] === of[name],
   );
 }
+
+const WIDTH = "min-w-44 upto640:w-full upto640:min-w-0";
 
 function Filters({
   capabilities,
@@ -40,7 +58,7 @@ function Filters({
     return (
       <Select
         label={label}
-        className="min-w-44 upto640:w-full"
+        className={WIDTH}
         items={[{ value: "", label: all }, ...[...names].toSorted().map((value) => ({ value, label: value }))]}
         value={now ?? ""}
         // Another rule has other sentences.
@@ -48,9 +66,33 @@ function Filters({
       />
     );
   };
+  /** A choice with the number of its reports. `next` is the look with it. */
+  const counted = <T extends string>(
+    label: string,
+    all: string,
+    name: "level" | "waits",
+    values: readonly T[],
+    text: (value: T) => string,
+    next: (value: T | null | undefined) => Find,
+  ) => {
+    const some = sums.filter((sum) => fits(sum, find, name));
+    const count = (value: T): number => total(counts(some.filter((sum) => fits(sum, { [name]: value }))));
+    return (
+      <Select
+        label={label}
+        className={WIDTH}
+        items={[
+          { value: "", label: all },
+          ...values.map((value) => ({ value, label: `${text(value)} (${thousands(count(value))})` })),
+        ]}
+        value={find[name] ?? ""}
+        onValueChange={(value) => show(next(values.find((one) => one === value)))}
+      />
+    );
+  };
   return (
     <form
-      className="flex flex-wrap items-end gap-3"
+      className="flex flex-wrap items-end gap-3 upto640:grid upto640:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
         const text = new FormData(event.currentTarget).get("text");
@@ -59,7 +101,24 @@ function Filters({
     >
       {choice("Package", "All packages", "package")}
       {choice("Rule", "All rules", "rule")}
-      <div className="min-w-60 flex-1">
+      {counted(
+        "Importance",
+        "All",
+        "level",
+        LEVEL_FINDS,
+        (level) => levelWords(levelOf(level))[0],
+        // Only a checked report has one.
+        (level) => ({ level, verdict: level == null ? find.verdict : "right" }),
+      )}
+      {counted(
+        "Next step",
+        "All",
+        "waits",
+        STEPS,
+        (waits) => WAITS[waits][0],
+        (waits) => ({ waits, verdict: null }),
+      )}
+      <div className="min-w-60 flex-1 upto640:col-span-2">
         <Input
           key={find.text ?? ""}
           label="Search"
@@ -74,7 +133,7 @@ function Filters({
         Search
       </Button>
       {isSet(find.sentence) && (
-        <div className="flex w-full flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 upto640:col-span-2">
           <span>
             Only:{" "}
             <q>
@@ -100,16 +159,11 @@ function Finding({
   capabilities,
   row,
 }: { readonly capabilities: Capabilities<AppInertia> } & { readonly row: ReportRow }) {
-  const [level, levelText] = levelWords(row.level);
   return (
     <li className="flex items-start gap-4 border-t border-kumo-line px-4 py-3 upto640:flex-col upto640:gap-2">
-      <span className="flex w-28 flex-none flex-col items-start gap-1 upto640:w-auto upto640:flex-row upto640:items-center">
-        <VerdictBadge verdict={row.verdict} />
-        {row.verdict === "right" && (
-          <span title={levelText} className="text-[13px] text-kumo-subtle">
-            {level}
-          </span>
-        )}
+      <span className="flex w-44 flex-none flex-col items-start gap-1 upto640:w-auto upto640:flex-row upto640:flex-wrap upto640:items-center">
+        {row.verdict === "right" && <LevelText level={row.level} />}
+        <Status row={row} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <InertiaLink
@@ -136,7 +190,9 @@ export function Reports({
 }: { readonly capabilities: Capabilities<AppInertia> } & { readonly list: List; readonly find: Find }) {
   const sums = list.sums.filter((sum) => fits(sum, find));
   const all = counts(sums);
-  const shown = find.verdict == null ? open(all) : all[find.verdict];
+  // A wrong or a closed report can have a review again, so each verdict is in the list of a step.
+  const first = isSet(find.waits) ? total(all) : open(all);
+  const shown = find.verdict == null ? first : all[find.verdict];
   const tab = (value: Verdict | "open", name: string, count: number) => ({
     value,
     label: (
@@ -163,7 +219,10 @@ export function Reports({
         aria-label="Verdict"
         value={find.verdict ?? "open"}
         listClassName="h-9.5 px-0.5 pt-2"
-        tabs={[tab("open", "Open", open(all)), ...VERDICTS.map((verdict) => tab(verdict, word(verdict), all[verdict]))]}
+        tabs={[
+          tab("open", isSet(find.waits) ? "All" : "Open", first),
+          ...VERDICTS.map((verdict) => tab(verdict, word(verdict), all[verdict])),
+        ]}
       />
       {list.rows.length === 0 ? (
         <Empty title="No reports here" />

@@ -40,7 +40,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::answer::Failure;
-use crate::reports::{LEVELS, Level};
+use crate::reports::{LEVELS, Level, Review, Verdict, Waits};
 
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
@@ -176,6 +176,17 @@ impl From<Outcome> for OutcomeForm {
             Outcome::Right(why, level) => Self { right: Some(why), level, ..Self::default() },
             Outcome::Wrong(why) => Self { wrong: Some(why), ..Self::default() },
             Outcome::Closed(why) => Self { closed: Some(why), ..Self::default() },
+        }
+    }
+}
+
+impl Outcome {
+    /// Its verdict, its reason and its level.
+    fn parts(&self) -> (Verdict, &str, Option<Level>) {
+        match self {
+            Self::Right(why, level) => (Verdict::Right, why, *level),
+            Self::Wrong(why) => (Verdict::Wrong, why, None),
+            Self::Closed(why) => (Verdict::Closed, why, None),
         }
     }
 }
@@ -496,6 +507,48 @@ async fn failed(
 /// The `review` and `decide` tasks that have no end.
 async fn open_reviews(db: &mut PgConnection, repository: &str) -> Result<Vec<Open>, Failure> {
     open(db, repository, &[Kind::Review.name(), Kind::Decide.name()]).await
+}
+
+/// The reports in the open `review` and `decide` tasks of a repository, and what each one waits for.
+pub async fn waiting(database: &PgPool, repository: &str) -> Result<Vec<(i64, Waits)>, Failure> {
+    let open = open_reviews(&mut *database.acquire().await?, repository).await?;
+    let reports = open.into_iter().flat_map(|Open { kind, task, .. }| {
+        let waits = match kind {
+            Kind::Decide => Waits::Decision,
+            _ if task.before.is_empty() => Waits::First,
+            _ => Waits::Second,
+        };
+        task.reports.into_iter().map(move |report| (report, waits))
+    });
+    Ok(reports.collect())
+}
+
+/// What the two reviews say of a report in an open `decide` task. With no such task, it is empty.
+pub async fn two_reviews(
+    database: &PgPool,
+    repository: &str,
+    report: i64,
+) -> Result<Vec<Review>, Failure> {
+    let db = &mut *database.acquire().await?;
+    let open = open(db, repository, &[Kind::Decide.name()]).await?;
+    let place = |task: &Task| task.reports.iter().position(|id| *id == report);
+    let Some((task, at)) = open.iter().find_map(|open| Some((&open.task, place(&open.task)?)))
+    else {
+        return Ok(vec![]);
+    };
+    // The `decide` task does not have the models. The second review before it has the two.
+    let Check { rule, package, .. } = &task.check;
+    let part = json!({ "rule": rule, "package": package, "reports": [report] });
+    let before = job_queue::completed(db, repository, &[Kind::Review.name()], &part).await?;
+    let models = match before.last().map(Task::of).transpose()? {
+        Some(second) => [second.reviewed_by, second.model],
+        None => [None, None],
+    };
+    let reviews = task.before.iter().zip(models).filter_map(|(outcomes, model)| {
+        let (verdict, why, level) = outcomes.get(at)?.parts();
+        Some(Review { verdict, level, why: why.to_owned(), model })
+    });
+    Ok(reviews.collect())
 }
 
 /// The next look of this model: a check that waits for its `suspect` look, or for a hint the check with the fewest looks. The checks
@@ -936,17 +989,13 @@ async fn review(
     outcome: &Outcome,
     is_old: bool,
 ) -> Result<bool, Failure> {
-    let (state, why, level) = match outcome {
-        Outcome::Right(why, level) => ("right", why, *level),
-        Outcome::Wrong(why) => ("wrong", why, None),
-        Outcome::Closed(why) => ("closed", why, None),
-    };
+    let (state, why, level) = outcome.parts();
     let needs_review = sqlx::query_scalar!(
         "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now(), needs_review = needs_review AND $5,
                level = $6
            WHERE id = $1 RETURNING needs_review",
         report,
-        state,
+        state as Verdict,
         why,
         rule_hash,
         is_old,

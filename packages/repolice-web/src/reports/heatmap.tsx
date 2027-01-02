@@ -1,4 +1,5 @@
-// Where the open reports are: a row for each sentence of a rule, a column for each package. Each cell links to its reports.
+// Where the open reports are: a row for each sentence of a rule, a column for each package. Each
+// cell and each package links to its reports.
 import type { Capabilities } from "@beff/diy";
 import { ChartPalette } from "@cloudflare/kumo";
 import { InertiaLink } from "aula-inertia/react";
@@ -57,9 +58,14 @@ export function Heatmap({
             <td className="sticky left-0 bg-kumo-base" />
             {packages.map((of) => (
               <th key={packageKey(of)} scope="col" title={of.package} className="h-36 p-0 align-bottom">
-                <span className="mx-auto block max-h-34 rotate-180 truncate text-left font-normal text-kumo-subtle [writing-mode:vertical-rl]">
+                <InertiaLink
+                  capabilities={capabilities}
+                  to="/reports"
+                  search={{ repository: of.repository, package: of.package }}
+                  className="mx-auto block max-h-34 rotate-180 truncate text-left font-normal text-kumo-subtle no-underline [writing-mode:vertical-rl] hover:underline"
+                >
                   {of.package.split("/").at(-1)}
-                </span>
+                </InertiaLink>
               </th>
             ))}
           </tr>
