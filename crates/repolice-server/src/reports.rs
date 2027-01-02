@@ -210,7 +210,7 @@ async fn waiting(
 ) -> Result<(Vec<i64>, Vec<&'static str>), Failure> {
     let repositories = match filled(repository) {
         Some(one) => vec![one],
-        None => checks::repositories(database).await?.into_iter().map(|(name, _)| name).collect(),
+        None => checks::repositories(database).await?,
     };
     let mut all = vec![];
     for repository in repositories {

@@ -8,7 +8,7 @@ export function Tile({
   isUrgent,
   children,
 }: {
-  readonly label: string;
+  readonly label: ReactNode;
   readonly value: string;
   /** If a person must see it first. */
   readonly isUrgent?: boolean | null | undefined;

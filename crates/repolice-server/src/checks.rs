@@ -382,15 +382,16 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
     Ok(rows.collect())
 }
 
-/// Each repository that has checks, and how many of its checks still need a `suspect` look.
-pub async fn repositories(database: &PgPool) -> Result<Vec<(String, i64)>, Failure> {
-    let rows = sqlx::query!(
-        r#"SELECT repository, count(*) FILTER (WHERE suspected_by IS NULL) AS "need!"
-             FROM checks GROUP BY repository ORDER BY repository"#
-    )
-    .fetch_all(database)
-    .await?;
-    Ok(rows.into_iter().map(|row| (row.repository, row.need)).collect())
+/// Each repository that has checks.
+pub async fn repositories(database: &PgPool) -> Result<Vec<String>, Failure> {
+    let names = sqlx::query_scalar!("SELECT DISTINCT repository FROM checks ORDER BY repository");
+    Ok(names.fetch_all(database).await?)
+}
+
+/// How many checks of a repository wait for a `suspect` look. A look that an AI does now is a job, and is not in this number.
+pub async fn waiting_looks(database: &PgPool, repository: &str) -> Result<usize, Failure> {
+    let all = all(database, repository).await?;
+    Ok(all.iter().filter(|check| check.look == LookStep::Waits).count())
 }
 
 /// Where the `suspect` look of a check is. `runs`: an AI does it now.
