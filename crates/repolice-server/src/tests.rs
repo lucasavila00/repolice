@@ -200,8 +200,13 @@ async fn right_files(database: &PgPool) -> Vec<String> {
 }
 
 /// The number of checks that need a suspect look.
-async fn need(database: &PgPool) -> i64 {
-    repositories(database).await.unwrap().iter().map(|(_, need)| need).sum()
+async fn need(database: &PgPool) -> usize {
+    let mut count = 0;
+    for name in repositories(database).await.unwrap() {
+        let all = checks::all(database, &name).await.unwrap();
+        count += all.iter().filter(|check| check.look != LookStep::Done).count();
+    }
+    count
 }
 
 async fn answer(database: &PgPool, task: &Taken, answer: Answer) -> Result<&'static str, String> {

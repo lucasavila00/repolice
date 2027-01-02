@@ -1,8 +1,7 @@
 // The overview of a repository: what to correct, where the work is, where the reports are, and how many were right.
 import type { Capabilities } from "@beff/diy";
-import { Empty, LayerCard, Text } from "@cloudflare/kumo";
+import { Empty } from "@cloudflare/kumo";
 import { InertiaLink } from "aula-inertia/react";
-import type { ReactNode } from "react";
 
 import { Tile } from "../board/tile.tsx";
 import { ago, moment, thousands } from "../board/texts.ts";
@@ -10,11 +9,10 @@ import type { AppInertia } from "../capabilities.ts";
 import type { CheckOf, LastPush, Of, Sum } from "../contract.ts";
 import { Breakdown, Legend } from "./breakdown.tsx";
 import { Heatmap } from "./heatmap.tsx";
+import { Group, NOT_ON_A_PHONE, Part, TILE } from "./part.tsx";
 import { Remaining } from "./remaining.tsx";
 import {
   LEVEL_FINDS,
-  STEPS,
-  WAITS,
   counts,
   groups,
   levelOf,
@@ -24,34 +22,6 @@ import {
   sentenceKey,
   total,
 } from "./verdict.tsx";
-
-const TILE = "rounded-xl text-kumo-default no-underline hover:outline-2 hover:outline-kumo-brand";
-
-function Part({ title, children }: { readonly title: string; readonly children: ReactNode }) {
-  return (
-    <LayerCard className="flex min-w-0 flex-col gap-4 p-4">
-      <Text variant="heading" as="h2">
-        {title}
-      </Text>
-      {children}
-    </LayerCard>
-  );
-}
-
-/** A phone has no place for the long texts: all the numbers must be there with no scroll. */
-const NOT_ON_A_PHONE = "upto640:hidden";
-
-/** Numbers in one row. On a phone they are in two columns. */
-function Group({ title, children }: { readonly title: string; readonly children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2">
-      <Text variant="heading" as="h2">
-        {title}
-      </Text>
-      <div className="grid grid-cols-4 gap-3 upto640:grid-cols-2 upto640:gap-2">{children}</div>
-    </section>
-  );
-}
 
 /** When the last push was, and its commit. */
 export function Pushed({ repository, last }: { readonly repository: string; readonly last: LastPush }) {
@@ -82,30 +52,7 @@ export function Overview({
   const all = counts(sums);
   const percent = rightPercent(all);
   const count = (is: (sum: Sum) => boolean): number => total(counts(sums.filter(is)));
-  const work = (
-    <>
-      <Group title="Where the work is">
-        {/* These are no reports yet: the queue has their number too. */}
-        <InertiaLink capabilities={capabilities} to="/queue" search={{ queue: of.repository }} className={TILE}>
-          <Tile label="Waits for a look" value={thousands(checks.filter(({ look }) => look !== "done").length)}>
-            <span className={NOT_ON_A_PHONE}>A rule and a package that are new, or that changed</span>
-          </Tile>
-        </InertiaLink>
-        {STEPS.map((waits) => (
-          <InertiaLink key={waits} capabilities={capabilities} to="/reports" search={{ ...of, waits }} className={TILE}>
-            <Tile label={WAITS[waits][0]} value={thousands(count((sum) => sum.waits === waits))}>
-              <span className={NOT_ON_A_PHONE}>{WAITS[waits][1]}</span>
-            </Tile>
-          </InertiaLink>
-        ))}
-      </Group>
-      {checks.length > 0 && (
-        <Part title="The remaining work">
-          <Remaining capabilities={capabilities} repository={of.repository ?? ""} checks={checks} sums={sums} />
-        </Part>
-      )}
-    </>
-  );
+  const work = <Remaining capabilities={capabilities} repository={of.repository ?? ""} checks={checks} sums={sums} />;
   if (sums.length === 0) {
     return (
       <>
@@ -116,7 +63,7 @@ export function Overview({
   }
   return (
     <>
-      <Group title="What to correct now">
+      <Group title="What to correct now" columns="grid-cols-4 upto640:grid-cols-2">
         {LEVEL_FINDS.map((level) => {
           const here = count((sum) => sum.verdict === "right" && (sum.level ?? "unknown") === level);
           const [name, text] = levelWords(levelOf(level));

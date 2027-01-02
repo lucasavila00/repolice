@@ -83,9 +83,8 @@ pub struct Repository {
     name: String,
     /// If a person stopped its queue.
     is_paused: bool,
-    /// The checks that need a suspect look. Each look is a task that an AI gets when it asks.
-    #[ts(type = "number")]
-    need_look: i64,
+    /// The checks that wait for a suspect look. Each look is a task that an AI gets when it asks.
+    need_look: usize,
     /// The tasks that have no end.
     #[ts(type = "number")]
     open_tasks: i64,
@@ -126,8 +125,8 @@ macro_rules! components {
 components! {
     "Home": HomeProps { email: String, list: Vec<Repository>, sums: Vec<Sum>, }
     "Queue":
-        /// `need_look`: the checks that need a suspect look. No job waits for them.
-        QueueProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, board: Board, look: Look, }
+        /// `need_look`: the checks that wait for a suspect look. They have no job.
+        QueueProps { email: String, repositories: Vec<String>, need_look: usize, board: Board, look: Look, }
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
     "Overview":
         /// `checks`: each rule and package, and where its look is. What its reports wait for is in `sums`.
@@ -232,16 +231,7 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
 
 /// The names of the repositories: each one has its own queue.
 async fn repositories(server: &Server) -> Result<Vec<String>, Reply> {
-    let all = checks::repositories(&server.database).await?;
-    Ok(all.into_iter().map(|(name, _)| name).collect())
-}
-
-/// The names of the repositories, and how many checks of `repository` need a suspect look.
-async fn looks(server: &Server, repository: Option<&String>) -> Result<(Vec<String>, i64), Reply> {
-    let all = checks::repositories(&server.database).await?;
-    let need_look =
-        all.iter().find(|(name, _)| Some(name) == repository).map_or(0, |(_, need)| *need);
-    Ok((all.into_iter().map(|(name, _)| name).collect(), need_look))
+    Ok(checks::repositories(&server.database).await?)
 }
 
 /// A page is of one repository. With none, the person chooses one on the home.
@@ -259,13 +249,14 @@ async fn home(
 ) -> Result<HomeProps, Reply> {
     let db = &mut *server.database.acquire().await?;
     let all = checks::repositories(&server.database).await?;
-    if let [(one, _)] = &all[..] {
+    if let [one] = &all[..] {
         let mut query = form_urlencoded::Serializer::new(String::new());
         let query = query.append_pair("repository", one).finish();
         return Err(redirect(format!("/overview?{query}")));
     }
     let mut list = Vec::new();
-    for (name, need_look) in all {
+    for name in all {
+        let need_look = checks::waiting_looks(&server.database, &name).await?;
         let is_paused = job_queue::is_paused(db, &name).await?;
         let filter = Filter { queue: Some(name.clone()), ..Filter::default() };
         let counts = view::counts(db, &filter).await?;
@@ -287,7 +278,9 @@ async fn queue(
     look: Look,
 ) -> Result<QueueProps, Reply> {
     need(look.queue.as_ref())?;
-    let (repositories, need_look) = looks(&server, look.queue.as_ref()).await?;
+    let queue = look.queue.as_deref().unwrap_or_default();
+    let need_look = checks::waiting_looks(&server.database, queue).await?;
+    let repositories = repositories(&server).await?;
     let board = job_queue_board::board(&mut *server.database.acquire().await?, &look).await?;
     Ok(QueueProps { email: person.email, repositories, need_look, board, look })
 }

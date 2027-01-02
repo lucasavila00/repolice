@@ -159,10 +159,12 @@ function QueuePage({
       {/* No job waits for these checks: without this line, an empty queue looks as if there is nothing to do. */}
       <LayerCard className="flex flex-wrap gap-x-2 px-4 py-3">
         <strong>
-          {needLook === 1 ? "1 check needs a suspect look" : `${thousands(needLook)} checks need a suspect look`}
+          {needLook === 1
+            ? "1 check waits for a suspect look"
+            : `${thousands(needLook)} checks wait for a suspect look`}
         </strong>
         <span className="text-kumo-subtle">
-          A suspect job is made when an AI asks for it, so these do not wait below.
+          A suspect job is made when an AI asks for it, so these are not in the list below.
         </span>
       </LayerCard>
       <Board
