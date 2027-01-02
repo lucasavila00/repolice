@@ -828,6 +828,17 @@ async fn looked(
         .execute(&mut *db)
         .await?;
     }
+    if is_suspect {
+        // Also when it does not count: the next look can be about what changed after it.
+        sqlx::query!(
+            "UPDATE checks SET is_new = false WHERE repository = $1 AND rule = $2 AND package = $3",
+            repository,
+            rule,
+            package,
+        )
+        .execute(&mut *db)
+        .await?;
+    }
     let Some(row) = now(db, repository, &task.check).await? else { return Ok(false) };
     let counts = row.check == task.check && !(row.is_full && task.base.is_some());
     let moves = counts && is_suspect && row.suspected_by.is_none();
@@ -836,7 +847,7 @@ async fn looked(
         sqlx::query!(
             "UPDATE checks SET suspected_by = CASE WHEN $5 THEN $4 ELSE suspected_by END,
                  hinted_by = CASE WHEN $5 THEN hinted_by ELSE array_append(hinted_by, $4) END,
-                 had_difference = had_difference OR ($5 AND $6), is_new = is_new AND NOT $5
+                 had_difference = had_difference OR ($5 AND $6)
                WHERE repository = $1 AND rule = $2 AND package = $3",
             repository,
             rule,
