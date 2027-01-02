@@ -73,6 +73,8 @@ jobs:
         working-directory: crates/job-queue
       - run: cargo rdme --check
         working-directory: crates/job-queue-board
+      - run: cargo rdme --check
+        working-directory: crates/repolice-worker
 
   # The image has a static program of musl, and no other job makes it.
   image:

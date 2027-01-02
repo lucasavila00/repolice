@@ -1,6 +1,6 @@
 # 2. Jobs, one take, and workers outside the server
 
-Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and the sensor are not built yet ([#5](https://github.com/lucasavila00/repolice/issues/5), [#48](https://github.com/lucasavila00/repolice/issues/48)).
+Date: 2027-01-02. Status: accepted.
 
 ## Decision
 
@@ -15,7 +15,6 @@ Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and t
 | --- | --- | --- |
 | The queue | A job waits. The end of another job added it | `review`, `decide` |
 | The checks | A check waits for its `suspect` look, or the model of this worker gave no hint for it | `suspect`, `hint` |
-| A cron, later | No job with this name is open, and the last one ended longer ago than its time to sleep | `sensor` |
 
 `take` asks the queue first, so the reviews are done before new places are searched. When no job waits, it asks the source: a function that the app gives to it, which says which job to make for this worker. `take` adds the job and locks it in one step. A queue that is paused asks no source. There is no system of plugins.
 
@@ -23,14 +22,12 @@ Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and t
 
 **Each model is registered on the server.** The configuration has a list of models for `hint`, `suspect`, `review` and `decide`. Each list permits only its own kind, and a model that is in no list gets no task. A `hint` job is the same search as `suspect`, and never moves a check to its next step. Its places have a review with those of the `suspect` look, or after it.
 
-**The server does no job.** It has the pages and MCP. A worker does the jobs. A worker is a loop: `take`, call the handler of the name, then say that the job is done or that it failed. There are two:
+**The server does no job.** It has the pages and MCP. A worker is outside: it calls `take`, does the job, and calls `done` or `fail`, all through MCP. There are two:
 
-- **One generic worker in the deployment**, in one container next to the server. It does each job that it has a handler for. It uses the queue directly, so it needs no sign-in.
-- **An agent**, such as Claude Code or OpenCode, on the computer of a person. It does the same with `take` and `done`, through MCP.
+- **An agent of a person**, such as Claude Code or OpenCode.
+- **`repolice work`**, our own harness: a model of a provider, with the shell of [ADR 4](4-the-shell-of-the-worker.md). It asks the tool `waiting` how many jobs there are, and starts an agent for each. Its model calls `take` and `done` itself.
 
-**The first cron is the `sensor`**, one for each repository, with a sleep of 1 minute after its end. Its handler fetches the main branch, finds the checks with the same code as `repolice push`, and saves them in the table `checks`, as a push does. Later, the same worker gets handlers for `suspect`, `review` and `decide`, with a model and the shell of [ADR 4](4-the-shell-of-the-worker.md).
-
-`repolice push` stays, for a repository that has no sensor.
+**A person sends the checks with `repolice push`.** To do a push for each new commit is a command of its own, `repolice sensor` ([#85](https://github.com/lucasavila00/repolice/issues/85)). It is no job of the queue.
 
 ## Why
 
@@ -43,5 +40,5 @@ Date: 2027-01-01. Status: accepted. The cron, the worker of the deployment and t
 ## What follows
 
 - The server calls no model, reads no git and starts no worker.
-- New work is a new name and a handler in the worker. It is not a new kind of job, a new container, a timer or a second way to sign in.
+- New work is a new name, and its text in the answer of `take`. It is not a new kind of job or a second way to sign in.
 - The queue does not know which worker took a job, and knows no model. It only saves the name of the worker. `repolice-server` writes the model in the data of the job.

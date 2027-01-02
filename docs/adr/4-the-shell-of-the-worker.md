@@ -1,16 +1,16 @@
 # 4. The worker runs real programs on WASI, and no real shell
 
-Date: 2027-01-01. Status: accepted. It is not built yet: a test of it runs now. If the test shows that a part does not work, change this ADR.
+Date: 2027-01-02. Status: accepted.
 
 ## Decision
 
-This is about the small worker of ours that calls a model with no agent ([ADR 2](2-workers-are-outside-the-queue.md), [#5](https://github.com/lucasavila00/repolice/issues/5)).
+This is the shell of `repolice work` ([`repolice-worker`](../../crates/repolice-worker/README.md)), which calls a model with no other agent ([ADR 2](2-workers-are-outside-the-queue.md)).
 
 **The model gets a shell, because it knows bash.** It writes `rg -n foo src | head -20`, as in an agent. Behind it there are three parts:
 
 - **The runner is ours.** It parses the bash, and runs pipes, lists, loops and variables. It is for the scripts that an agent writes now, and not for old scripts. **It never behaves in a different way from bash.** What it does not support, or what is not clear, it refuses before anything runs, and it says what to write in its place.
-- **Each command is the real program, compiled to WASI**: the real ripgrep, and not a copy of it. WASI is the small set of system calls of WebAssembly. wasmtime runs the program inside the worker.
-- **The worker answers the system calls.** The files are in memory, for each task: a read comes from the git commit, with no checkout, and a write stays on top of it (copy on write) until the task ends. There is no network.
+- **Each command is the real program, compiled to WASI** in [wasi-programs](https://github.com/lucasavila00/wasi-programs): the real ripgrep, and not a copy of it. WASI is the small set of system calls of WebAssembly. wasmtime runs the program inside the worker.
+- **The worker answers the system calls.** The files are in memory, for each task: a read comes from the git commit, with no checkout, and a write stays on top of it (copy on write) until the task ends. `git worktree add` makes a folder in memory too. There is no network: only `git fetch origin <commit>` gets something, and our program does it.
 
 **This is the sandbox.** A program can do only what we answer. We add no second protection in case it fails: if we do not trust it, we take another one.
 
@@ -30,6 +30,6 @@ This is about the small worker of ours that calls a model with no agent ([ADR 2]
 
 ## What follows
 
-- The list of the programs, with how often a model used each one, is in [#5](https://github.com/lucasavila00/repolice/issues/5). Some come later, such as `python3`.
+- No command writes a file now. [#49](https://github.com/lucasavila00/repolice/issues/49) has the list of what the shell refuses, with how often a model used it.
 - `curl`, and builds such as `cargo` and `pnpm`, do not work. A task that needs them is for an agent.
 - If a measurement shows that a common command is too slow, we can write that one in Rust, for the exact forms that we know. All other forms go to the real program, and the two must give the same output on real commands. We do not build this before we need it.

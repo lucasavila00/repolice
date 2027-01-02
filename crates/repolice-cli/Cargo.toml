@@ -1,6 +1,6 @@
 [package]
 name = "repolice-cli"
-description = "The program `repolice`: it finds the checks of a repository, and sends them to the queue of repolice-server."
+description = "The program `repolice`: it sends the checks of a repository to the queue of repolice-server, and can do the tasks with a model."
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 repolice-core = { path = "../repolice-core" }
 repolice-git = { path = "../repolice-git" }
+repolice-worker = { path = "../repolice-worker" }
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 
 [dev-dependencies]

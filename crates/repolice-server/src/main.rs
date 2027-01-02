@@ -19,6 +19,7 @@
 //! | `fail` | It ends the work on a task with the reason. A `suspect` or a `hint` task ends, and its check still needs the look. The same model gets this check after all the others, and after three failures not before its code changes. Another task is for another AI, and ends after three attempts |
 //! | `release` | It frees the task of a cancelled agent, by its number. The old ticket stops, and this is no failure |
 //! | `reports` | With no package: how many checked reports are open in each package, of which levels and of which rules. The package with the most of the level `user` is first. With a package: these reports in the order of their level, each with its number, in parts of about 40 KB |
+//! | `waiting` | For a program that starts agents, such as `repolice-worker`: how many tasks `take` can give to a model now, for each kind that the model can do. The answer is JSON |
 //!
 //! | Path | Who calls it |
 //! | --- | --- |
@@ -31,8 +32,8 @@
 //! | `/login`, `/callback` | The browser, before and after the sign-in at the issuer |
 //! | `/health` | A probe |
 //!
-//! The page `/activity` shows each call of a tool and each upload of `repolice push`, also those that failed. The tool `reports` is not
-//! there: it changes nothing. The log never has a ticket, a token or the URL of `push`.
+//! The page `/activity` shows each call of a tool and each upload of `repolice push`, also those that failed. The tools
+//! `reports` and `waiting` are not there: they change nothing. The log never has a ticket, a token or the URL of `push`.
 //!
 //! The sign-in comes from `aula-cloud-bff` of <https://github.com/lucasavila00/aula>.
 //!

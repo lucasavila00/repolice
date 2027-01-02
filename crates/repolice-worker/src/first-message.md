@@ -1,0 +1,1 @@
+Call `take` one time, with the repository `{repository}`, the kind `{kind}` and the model `{model}`. Do all that it gives, and send each result with `done`. Run the command that `done` gives. Then stop.
