@@ -42,6 +42,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
+use ts_rs::TS;
 
 use crate::answer::Failure;
 use crate::reports::{LEVELS, Level, Review, Verdict, Waits};
@@ -390,6 +391,40 @@ pub async fn repositories(database: &PgPool) -> Result<Vec<(String, i64)>, Failu
     .fetch_all(database)
     .await?;
     Ok(rows.into_iter().map(|row| (row.repository, row.need)).collect())
+}
+
+/// Where the `suspect` look of a check is. `runs`: an AI does it now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LookStep {
+    Waits,
+    Runs,
+    Done,
+}
+
+/// A rule and a package, for a page.
+#[derive(Serialize, TS)]
+pub struct CheckOf {
+    pub rule: String,
+    pub package: String,
+    pub look: LookStep,
+}
+
+/// The checks of a repository, in the order of the rules and then of the packages.
+pub async fn all(database: &PgPool, repository: &str) -> Result<Vec<CheckOf>, Failure> {
+    let db = &mut *database.acquire().await?;
+    let running = open(db, repository, &[Kind::Suspect.name()]).await?;
+    let of = |row: Row| {
+        let look = if row.waits(&running) {
+            LookStep::Waits
+        } else if row.suspected_by.is_none() {
+            LookStep::Runs
+        } else {
+            LookStep::Done
+        };
+        CheckOf { rule: row.check.rule, package: row.check.package, look }
+    };
+    Ok(rows(db, repository).await?.into_iter().map(of).collect())
 }
 
 /// A task that an AI has now.
