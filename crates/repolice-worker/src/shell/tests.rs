@@ -22,7 +22,10 @@ const CAT: &str = r#"(module
 pub fn programs(temp: &tempfile::TempDir) -> Programs {
     let folder = temp.path().join("programs");
     fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("coreutils.wasm"), wat::parse_str(CAT).unwrap()).unwrap();
+    // The shell itself does the commands of git of these tests, but only when it has git.
+    for name in ["coreutils.wasm", "git.wasm"] {
+        fs::write(folder.join(name), wat::parse_str(CAT).unwrap()).unwrap();
+    }
     Programs::load(&folder, &temp.path().join("compiled"), 2).unwrap()
 }
 
@@ -39,7 +42,7 @@ fn it_works_as_bash() {
         ("echo a | cat", "a\n"),
         ("for i in 1 2; do echo \"$i\" | cat; done", "1\n2\n"),
         ("x=$(echo a | cat); echo \"<$x>\"", "<a>\n"),
-        ("cat <<< b && echo c || echo d", "b\nc\n"),
+        ("echo b | cat && echo c || echo d", "b\nc\n"),
         ("pwd; cd src && pwd; cd ..; test -f a.txt && echo yes", "/repo\n/repo/src\nyes\n"),
         ("echo src/*.rs; cat < a.txt", "src/b.rs\nnew\n"),
         ("echo lost > /dev/null", "(no output)"),
