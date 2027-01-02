@@ -36,8 +36,8 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     the result with done. \
     To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
     more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
-    repolice, with the exact name of the model that you run on, do it, send the result with done, and answer with the line that \
-    done or take gives for it. That line says what is left: only this tells you that the queue is empty. \
+    repolice, with the exact name of the model that you run on, do it, send the result with done, run the command that done \
+    gives, and then answer with the line that done or take gives for it. Only a line that starts with NO tells you that no work is left. \
     The server has a list of the models that can do each kind: when take refuses your model, tell the person, and try no other name. You call no take and read no code yourself. Start the \
     next subagent when one ends, until the person has what they asked for, or a line starts with NO or REFUSED. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
