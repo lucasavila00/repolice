@@ -1,6 +1,8 @@
 // Written by ./contract.sh from crates/repolice-server/src/pages.rs. Do not edit.
 import parse from "../generated/parser.js";
 
+export type ActivityProps = { email: string, repositories: ReadonlyArray<string>, calls: Calls, find: CallFind, };
+
 /**
  * What a client asks of the person. `local`: the client is on the computer of the person.
  */
@@ -47,6 +49,34 @@ pageSize: number,
  */
 jobs: ReadonlyArray<Row>, };
 
+/**
+ * A call. What is not known is null.
+ */
+export type Call = { id: number, calledAt: string, tool: string, ending: Ending, repository: string | null | undefined, model: string | null | undefined, person: string | null | undefined, job: number | null | undefined, 
+/**
+ * If the job is still there.
+ */
+hasJob: boolean, input: unknown, said: string, };
+
+/**
+ * The query string of the page. An absent or empty one is no filter.
+ */
+export type CallFind = { repository?: string | null | undefined, tool?: string | null | undefined, model?: string | null | undefined, show?: Show | null | undefined, 
+/**
+ * The part of the list: the first one is 1.
+ */
+page?: number | null | undefined, };
+
+/**
+ * How many calls of one repository, model, tool and ending there are.
+ */
+export type CallSum = { repository: string | null | undefined, model: string | null | undefined, tool: string, ending: Ending, count: number, };
+
+/**
+ * One part of the list, the newest call first, and the sums of all the calls.
+ */
+export type Calls = { now: string, sums: ReadonlyArray<CallSum>, rows: ReadonlyArray<Call>, page: number, pageSize: number, };
+
 export type ConnectProps = { email: string, repositories: ReadonlyArray<string>, mcp: string, of: Of, };
 
 /**
@@ -78,6 +108,11 @@ completed: number,
  * Those with no result.
  */
 failed: number, };
+
+/**
+ * How a call ended.
+ */
+export type Ending = "ok" | "empty" | "refused" | "invalid" | "error";
 
 export type ErrorProps = { status: number, message: string, };
 
@@ -296,6 +331,11 @@ takenAt: string | null | undefined,
  */
 finishedAt: string | null | undefined, };
 
+/**
+ * The endings that a person looks at.
+ */
+export type Show = "failed" | "ok" | "empty" | "refused" | "invalid" | "error";
+
 export type SignOut = Record<string, never>;
 
 /**
@@ -341,7 +381,9 @@ export type Verdict = "initial" | "right" | "wrong" | "closed";
 export type WelcomeProps = { signIn: string, };
 
 const parsers = parse.buildParsers<{
+  ActivityProps: ActivityProps;
   AuthorizeProps: AuthorizeProps;
+  CallFind: CallFind;
   ConnectProps: ConnectProps;
   ErrorProps: ErrorProps;
   Find: Find;
@@ -368,6 +410,7 @@ export const declaration = {
     "Overview": parsers.OverviewProps,
     "Reports": parsers.ReportsProps,
     "Report": parsers.ReportProps,
+    "Activity": parsers.ActivityProps,
     "Connect": parsers.ConnectProps,
     "Welcome": parsers.WelcomeProps,
     "Error": parsers.ErrorProps,
@@ -380,6 +423,7 @@ export const declaration = {
     "/overview": { component: "Overview", search: parsers.Of },
     "/reports": { component: "Reports", search: parsers.Find },
     "/reports/{id}": { component: "Report", params: parsers.JobPath },
+    "/activity": { component: "Activity", search: parsers.CallFind },
     "/connect": { component: "Connect", search: parsers.Of },
   },
   actions: {

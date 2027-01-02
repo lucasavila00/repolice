@@ -6,11 +6,13 @@ import { navigate, useAction, visitLink } from "aula-inertia/react";
 import { PageHeader } from "aula-ui/page-header";
 import { type ReactNode, useSyncExternalStore } from "react";
 
+import { Activity } from "./activity/activity.tsx";
 import { Board } from "./board/board.tsx";
 import { Job } from "./board/job.tsx";
 import { thousands } from "./board/texts.ts";
 import type { AppInertia, ClipboardCapability, ModeCapability } from "./capabilities.ts";
 import type {
+  ActivityProps,
   AuthorizeProps,
   ConnectProps,
   ErrorProps,
@@ -195,6 +197,30 @@ function JobPage({
   );
 }
 
+function ActivityPage({
+  capabilities,
+  email,
+  repositories,
+  calls,
+  find,
+}: ActivityProps & { readonly capabilities: Capabilities<AppInertia> }) {
+  useFresh("calls");
+  // A call can name a repository that is not there.
+  const repository = repositories.find((name) => name === find.repository);
+  return (
+    <Shell
+      capabilities={capabilities}
+      title="Activity"
+      part="Activity"
+      email={email}
+      repositories={repositories}
+      repository={repository}
+    >
+      <Activity capabilities={capabilities} calls={calls} find={find} />
+    </Shell>
+  );
+}
+
 function Step({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
     <section className="flex max-w-5xl min-w-0 flex-col gap-3">
@@ -304,6 +330,7 @@ export const pages = {
   Report: ReportPage,
   Queue: QueuePage,
   Job: JobPage,
+  Activity: ActivityPage,
   Connect: ConnectPage,
   Welcome: WelcomePage,
   Error: ErrorPage,

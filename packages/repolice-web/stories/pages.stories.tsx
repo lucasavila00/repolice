@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { userEvent, within } from "storybook/test";
 
 import { pages } from "../src/pages.tsx";
-import { BOARD, REPORTS, REPOSITORIES, SHOP, list, sums, unreviewed } from "./data.ts";
+import { BOARD, REPORTS, REPOSITORIES, SHOP, calls, list, sums, unreviewed } from "./data.ts";
 import { PageStory } from "./page-story.tsx";
 
 const meta = { title: "Pages" } satisfies Meta;
@@ -82,6 +82,30 @@ export const Queue: Story = {
   render: () => (
     <PageStory page={pages.Queue} props={{ ...shared, needLook: 84, board: BOARD, look: { queue: aula } }} />
   ),
+};
+export const Activity: Story = {
+  render: () => <PageStory page={pages.Activity} props={{ ...shared, calls: calls(124), find: {} }} />,
+};
+/** From the page of a repository: a call with a wrong input is open. */
+export const ActivityFailedOpen: Story = {
+  render: () => {
+    const all = calls(10);
+    const failed = all.rows.filter(
+      ({ ending, repository }) => ending !== "ok" && ending !== "empty" && repository === aula,
+    );
+    return (
+      <PageStory
+        page={pages.Activity}
+        props={{ ...shared, calls: { ...all, rows: failed }, find: { repository: aula, show: "failed" as const } }}
+      />
+    );
+  },
+  play: async ({ canvasElement }) => {
+    for (const row of within(canvasElement).getAllByText("Input and answer")) await userEvent.click(row);
+  },
+};
+export const ActivityEmpty: Story = {
+  render: () => <PageStory page={pages.Activity} props={{ ...shared, calls: calls(0), find: {} }} />,
 };
 export const Connect: Story = {
   render: () => <PageStory page={pages.Connect} props={{ ...shared, mcp: MCP, of }} />,

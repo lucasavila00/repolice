@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, called_at, tool, ending AS \"ending: Ending\", repository, model, person, job,\n                  EXISTS (SELECT FROM jobs WHERE jobs.id = calls.job) AS \"has_job!\", input, said\n             FROM calls\n             WHERE ($1::TEXT IS NULL OR repository = $1) AND ($2::TEXT IS NULL OR tool = $2)\n               AND ($3::TEXT IS NULL OR model = $3) AND ending = ANY($4)\n             ORDER BY id DESC LIMIT $5 OFFSET $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "called_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "called_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tool",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "tool"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ending: Ending",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "ending"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "repository",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "repository"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "person",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "person"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "job",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "job"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "has_job!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "input",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "input"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "said",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "said"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "b1f01eaf357267c0f6ce1aa256e494d41c6bc3e3a3ccf161a6a314ab272e8212"
+}

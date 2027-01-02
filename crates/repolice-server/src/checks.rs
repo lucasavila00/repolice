@@ -277,6 +277,8 @@ pub async fn repositories(database: &PgPool) -> Result<Vec<(String, i64)>, Failu
 
 /// A task that an AI has now.
 pub struct Taken {
+    /// The number of its job.
+    pub id: i64,
     pub kind: Kind,
     pub ticket: String,
     pub task: Task,
@@ -507,7 +509,7 @@ pub async fn take(
         .await?
     };
     change.commit().await?;
-    Ok(Some(Taken { kind, ticket, task, reports }))
+    Ok(Some(Taken { id: job.id, kind, ticket, task, reports }))
 }
 
 /// If a person stopped the tasks of the repository.

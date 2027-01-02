@@ -22,6 +22,7 @@ When something in aula stops us, open a pull request there, and do not copy its 
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `src/board/`                     | The page of a queue and of a job. It knows nothing of repolice, and `crates/job-queue-board` makes its data |
 | `src/reports/`                   | The pages of the reports: the overview, the list and one report                                             |
+| `src/activity/`                  | The page of the activity: the calls of the AIs, and what they got                                           |
 | `src/pages.tsx`, `src/shell.tsx` | The pages of repolice, and the bar above them                                                               |
 | `src/contract.ts`                | The types of the data. `./contract.sh` writes it from `crates/repolice-server/src/pages.rs`. Do not edit it |
 | `src/main.tsx`                   | The start in the browser                                                                                    |

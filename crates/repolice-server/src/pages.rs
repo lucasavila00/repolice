@@ -19,6 +19,7 @@ use ts_rs::TS;
 use url::{Url, form_urlencoded};
 
 use self::routes::Handlers;
+use crate::activity::{self, CallFind, Calls};
 use crate::answer::Failure;
 use crate::checks;
 use crate::paths::MCP;
@@ -49,8 +50,8 @@ impl Who {
 #[allow(dead_code, reason = "the macro makes more than a small app uses")]
 mod routes {
     use super::{
-        ConnectProps, Find, HomeProps, JobPath, JobProps, Look, Of, OverviewProps, PauseQueue,
-        QueueProps, ReportProps, ReportsProps, SignOut, Who, who,
+        ActivityProps, CallFind, ConnectProps, Find, HomeProps, JobPath, JobProps, Look, Of,
+        OverviewProps, PauseQueue, QueueProps, ReportProps, ReportsProps, SignOut, Who, who,
     };
 
     aula_inertia::routes! {
@@ -61,6 +62,7 @@ mod routes {
             page "/overview" => OVERVIEW(query: Of) -> OverviewProps;
             page "/reports" => REPORTS(query: Find) -> ReportsProps;
             page "/reports/{id}" => REPORT(path: JobPath) -> ReportProps;
+            page "/activity" => ACTIVITY(query: CallFind) -> ActivityProps;
             page "/connect" => CONNECT(query: Of) -> ConnectProps;
             action "/actions/queue/pause" => PAUSE(body: PauseQueue);
             action "/actions/sign-out" => SIGN_OUT(body: SignOut);
@@ -130,6 +132,7 @@ components! {
     "Overview": OverviewProps { email: String, repositories: Vec<String>, sums: Vec<Sum>, of: Of, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
     "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }
+    "Activity": ActivityProps { email: String, repositories: Vec<String>, calls: Calls, find: CallFind, }
     "Connect": ConnectProps { email: String, repositories: Vec<String>, mcp: String, of: Of, }
     "Welcome": WelcomeProps { sign_in: String, }
     "Error": ErrorProps { status: u16, message: String, }
@@ -202,6 +205,7 @@ pub fn answer(server: &Arc<Server>) -> MethodRouter<Arc<Server>> {
         OVERVIEW: page_handler(overview),
         REPORTS: page_handler(reports),
         REPORT: page_handler(report),
+        ACTIVITY: page_handler(activity),
         CONNECT: page_handler(connect),
         PAUSE: action_handler(pause),
         SIGN_OUT: action_handler(session::sign_out),
@@ -334,6 +338,23 @@ async fn report(
     let report =
         report.ok_or_else(|| failure(StatusCode::NOT_FOUND, "No report has this number."))?;
     Ok(ReportProps { email: person.email, repositories: repositories(&server).await?, report })
+}
+
+/// `/activity`: the calls of all the repositories, because a call can have none.
+async fn activity(
+    WebApp(server): WebApp,
+    person: Person,
+    _: Request,
+    (): (),
+    find: CallFind,
+) -> Result<ActivityProps, Reply> {
+    let calls = activity::calls(&server.database, &find).await?;
+    Ok(ActivityProps {
+        email: person.email,
+        repositories: repositories(&server).await?,
+        calls,
+        find,
+    })
 }
 
 /// `/connect`: how an AI uses the queue. It needs no repository: the first one comes from here too.
