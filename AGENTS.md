@@ -37,6 +37,7 @@ Ideas that agents had and the owner rejected. Do not design, build or propose th
 | A second way to do a thing that we have, such as a sign-in only for the command. | Use what is there: an AI that has MCP gets a URL for the command. |
 | A script or an agent from outside leads the AI that does the tasks. | The AI coordinates its own work. |
 | One AI does all the tasks in its own context. | Each task has its own new subagent. |
+| A number that counts reports next to one that counts checks, or a task that is a part of a check. | The check, which is one rule and one package, is the unit of the work and of its numbers ([ADR 5](docs/adr/5-the-check-is-the-unit-of-work.md)). |
 | Buttons on the page to retry, delete or change a job. | Agents do all the actions, and a person watches. The most is one pause for each queue ([ADR 1](docs/adr/1-agents-act-and-a-person-watches.md)). |
 | The server of repolice does tasks itself, for example with model calls. | A worker does them: an agent with `take` and `done`, or the worker next to the server ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
 | Different kinds of jobs or workers in the queue, a timer, a container for one kind of work, or a sign-in for our own worker. | There are jobs and one `take`. New work is a new name and a handler ([ADR 2](docs/adr/2-workers-are-outside-the-queue.md)). |
