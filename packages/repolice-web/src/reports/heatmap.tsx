@@ -7,6 +7,7 @@ import { InertiaLink } from "aula-inertia/react";
 import type { AppInertia } from "../capabilities.ts";
 import { CodeText } from "../code-text.tsx";
 import type { Sum } from "../contract.ts";
+import { CELL, Grid, LINK, Row } from "./grid.tsx";
 import { counts, groups, open, packageKey, sentenceKey } from "./verdict.tsx";
 
 /** The colour of a cell and of its number. More reports are further from the colour of the page, in the two modes. */
@@ -51,75 +52,51 @@ export function Heatmap({
   );
   const most = Math.max(1, ...cells.values());
   return (
-    <div className="overflow-x-auto">
-      <table className="border-separate border-spacing-0.5 text-[12px] leading-4">
-        <thead>
+    <Grid capabilities={capabilities} packages={packages}>
+      {rules.map(({ rule, sentences }) => (
+        <tbody key={rule}>
           <tr>
-            <td className="sticky left-0 bg-kumo-base" />
-            {packages.map((of) => (
-              <th key={packageKey(of)} scope="col" title={of.package} className="h-36 p-0 align-bottom">
-                <InertiaLink
-                  capabilities={capabilities}
-                  to="/reports"
-                  search={{ repository: of.repository, package: of.package }}
-                  className="mx-auto block max-h-34 rotate-180 truncate text-left font-normal text-kumo-subtle no-underline [writing-mode:vertical-rl] hover:underline"
-                >
-                  {of.package.split("/").at(-1)}
-                </InertiaLink>
-              </th>
-            ))}
+            <th scope="rowgroup" className="sticky left-0 bg-kumo-base pt-2 pb-1 text-left font-semibold">
+              {rule}
+            </th>
           </tr>
-        </thead>
-        {rules.map(({ rule, sentences }) => (
-          <tbody key={rule}>
-            <tr>
-              <th scope="rowgroup" className="sticky left-0 bg-kumo-base pt-2 pb-1 text-left font-semibold">
-                {rule}
-              </th>
-            </tr>
-            {sentences.map(([of]) =>
-              of == null ? null : (
-                <tr key={sentenceKey(of)}>
-                  <th
-                    scope="row"
-                    className="sticky left-0 w-80 min-w-60 bg-kumo-base py-1 pr-3 text-left font-normal upto640:min-w-40"
-                  >
-                    <span className="line-clamp-2" title={of.sentence}>
-                      <CodeText text={of.sentence} />
-                    </span>
-                  </th>
-                  {packages.map((column) => {
-                    const count = cells.get(`${sentenceKey(of)} ${packageKey(column)}`) ?? 0;
-                    return (
-                      <td key={packageKey(column)} className="size-7 min-w-7 p-0">
-                        {count === 0 ? (
-                          <span className="block size-full min-h-7 rounded-sm bg-kumo-tint" />
-                        ) : (
-                          <InertiaLink
-                            capabilities={capabilities}
-                            to="/reports"
-                            search={{
-                              repository: column.repository,
-                              package: column.package,
-                              rule: of.rule,
-                              sentence: of.sentence,
-                            }}
-                            title={`${String(count)} open in ${column.package}: ${of.sentence}`}
-                            className="flex size-full min-h-7 items-center justify-center rounded-sm tabular-nums no-underline hover:outline-2 hover:outline-kumo-brand"
-                            style={shade(count, most, isDark)}
-                          >
-                            {count}
-                          </InertiaLink>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ),
-            )}
-          </tbody>
-        ))}
-      </table>
-    </div>
+          {sentences.map(([of]) =>
+            of == null ? null : (
+              <Row
+                key={sentenceKey(of)}
+                name={
+                  <span className="line-clamp-2 w-77 min-w-57 upto640:w-37 upto640:min-w-37" title={of.sentence}>
+                    <CodeText text={of.sentence} />
+                  </span>
+                }
+                packages={packages}
+                cell={(column) => {
+                  const count = cells.get(`${sentenceKey(of)} ${packageKey(column)}`) ?? 0;
+                  return count === 0 ? (
+                    <span className={`${CELL} bg-kumo-tint`} />
+                  ) : (
+                    <InertiaLink
+                      capabilities={capabilities}
+                      to="/reports"
+                      search={{
+                        repository: column.repository,
+                        package: column.package,
+                        rule: of.rule,
+                        sentence: of.sentence,
+                      }}
+                      title={`${String(count)} open in ${column.package}: ${of.sentence}`}
+                      className={LINK}
+                      style={shade(count, most, isDark)}
+                    >
+                      {count}
+                    </InertiaLink>
+                  );
+                }}
+              />
+            ),
+          )}
+        </tbody>
+      ))}
+    </Grid>
   );
 }

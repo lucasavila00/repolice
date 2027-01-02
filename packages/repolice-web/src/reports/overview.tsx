@@ -7,9 +7,10 @@ import type { ReactNode } from "react";
 import { Tile } from "../board/tile.tsx";
 import { ago, moment, thousands } from "../board/texts.ts";
 import type { AppInertia } from "../capabilities.ts";
-import type { LastPush, Of, Sum } from "../contract.ts";
+import type { CheckOf, LastPush, Of, Sum } from "../contract.ts";
 import { Breakdown, Legend } from "./breakdown.tsx";
 import { Heatmap } from "./heatmap.tsx";
+import { Remaining } from "./remaining.tsx";
 import {
   LEVEL_FINDS,
   STEPS,
@@ -66,14 +67,14 @@ export function Pushed({ repository, last }: { readonly repository: string; read
 
 export function Overview({
   capabilities,
-  needLook,
+  checks,
   sums,
   of,
   isDark,
 }: {
   readonly capabilities: Capabilities<AppInertia>;
-  /** The pairs of a rule and a package that wait for a look. */
-  readonly needLook: number;
+  /** Each pair of a rule and a package. */
+  readonly checks: readonly CheckOf[];
   readonly sums: readonly Sum[];
   readonly of: Of;
   readonly isDark: boolean;
@@ -82,21 +83,28 @@ export function Overview({
   const percent = rightPercent(all);
   const count = (is: (sum: Sum) => boolean): number => total(counts(sums.filter(is)));
   const work = (
-    <Group title="Where the work is">
-      {/* These are no reports yet: the queue has their number too. */}
-      <InertiaLink capabilities={capabilities} to="/queue" search={{ queue: of.repository }} className={TILE}>
-        <Tile label="Waits for a look" value={thousands(needLook)}>
-          <span className={NOT_ON_A_PHONE}>A rule and a package that are new, or that changed</span>
-        </Tile>
-      </InertiaLink>
-      {STEPS.map((waits) => (
-        <InertiaLink key={waits} capabilities={capabilities} to="/reports" search={{ ...of, waits }} className={TILE}>
-          <Tile label={WAITS[waits][0]} value={thousands(count((sum) => sum.waits === waits))}>
-            <span className={NOT_ON_A_PHONE}>{WAITS[waits][1]}</span>
+    <>
+      <Group title="Where the work is">
+        {/* These are no reports yet: the queue has their number too. */}
+        <InertiaLink capabilities={capabilities} to="/queue" search={{ queue: of.repository }} className={TILE}>
+          <Tile label="Waits for a look" value={thousands(checks.filter(({ look }) => look !== "done").length)}>
+            <span className={NOT_ON_A_PHONE}>A rule and a package that are new, or that changed</span>
           </Tile>
         </InertiaLink>
-      ))}
-    </Group>
+        {STEPS.map((waits) => (
+          <InertiaLink key={waits} capabilities={capabilities} to="/reports" search={{ ...of, waits }} className={TILE}>
+            <Tile label={WAITS[waits][0]} value={thousands(count((sum) => sum.waits === waits))}>
+              <span className={NOT_ON_A_PHONE}>{WAITS[waits][1]}</span>
+            </Tile>
+          </InertiaLink>
+        ))}
+      </Group>
+      {checks.length > 0 && (
+        <Part title="The remaining work">
+          <Remaining capabilities={capabilities} repository={of.repository ?? ""} checks={checks} sums={sums} />
+        </Part>
+      )}
+    </>
   );
   if (sums.length === 0) {
     return (

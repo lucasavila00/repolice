@@ -77,6 +77,11 @@ export type CallSum = { repository: string | null | undefined, model: string | n
  */
 export type Calls = { now: string, sums: ReadonlyArray<CallSum>, rows: ReadonlyArray<Call>, page: number, pageSize: number, };
 
+/**
+ * A rule and a package, for a page.
+ */
+export type CheckOf = { rule: string, package: string, look: LookStep, };
+
 export type ConnectProps = { email: string, repositories: ReadonlyArray<string>, mcp: string, of: Of, };
 
 /**
@@ -268,14 +273,19 @@ find?: string | null | undefined,
 page?: number | null | undefined, };
 
 /**
+ * Where the `suspect` look of a check is. `runs`: an AI does it now.
+ */
+export type LookStep = "waits" | "runs" | "done";
+
+/**
  * The query string of a page that has only the repository.
  */
 export type Of = { repository?: string | null | undefined, };
 
 /**
- * `need_look`: the checks that need a suspect look.
+ * `checks`: each rule and package, and where its look is. What its reports wait for is in `sums`.
  */
-export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, needLook: number, lastPush: LastPush | null | undefined, sums: ReadonlyArray<Sum>, of: Of, };
+export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, checks: ReadonlyArray<CheckOf>, lastPush: LastPush | null | undefined, sums: ReadonlyArray<Sum>, of: Of, };
 
 /**
  * Stops or starts a queue. It is the only control of a person: ADR 1.

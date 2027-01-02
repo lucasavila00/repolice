@@ -1,5 +1,17 @@
 // The example data. The reports are those of a real run on aula, in reports.json.
-import type { Board, Call, Calls, Finding, Level, List, Review, Sum, Verdict, Waits } from "../src/contract.ts";
+import type {
+  Board,
+  Call,
+  Calls,
+  CheckOf,
+  Finding,
+  Level,
+  List,
+  Review,
+  Sum,
+  Verdict,
+  Waits,
+} from "../src/contract.ts";
 import { VERDICTS } from "../src/reports/verdict.tsx";
 import found from "./reports.json";
 
@@ -81,6 +93,18 @@ export const SHOP: readonly Finding[] = REPORTS.slice(0, 14).map((report, index)
   repository: "acme/shop",
   package: `packages/${["cart", "prices", "orders"][index % 3] ?? ""}`,
 }));
+
+/** Each rule with each package. `waits` is the part that waits for a look, and three of them run. */
+export const checks = (waits: number): readonly CheckOf[] => {
+  const packages = [...new Set(REPORTS.map((report) => report.package))].toSorted();
+  const rules = ["a-rule-has-no-special-case", "one-place-for-each-thing", "the-author-decides", "the-role-decides"];
+  return packages
+    .flatMap((name) => rules.map((rule) => ({ package: name, rule })))
+    .map((pair, index) => {
+      const isDone = (index * 37) % 100 >= waits * 100;
+      return { ...pair, look: isDone ? "done" : index % 23 === 0 ? "runs" : "waits" };
+    });
+};
 
 export const REPOSITORIES: readonly string[] = ["acme/shop", "lucasavila00/aula"];
 

@@ -21,7 +21,7 @@ use url::{Url, form_urlencoded};
 use self::routes::Handlers;
 use crate::activity::{self, CallFind, Calls, LastPush};
 use crate::answer::Failure;
-use crate::checks;
+use crate::checks::{self, CheckOf};
 use crate::paths::MCP;
 use crate::reports::{self, Find, Finding, List, Of, Sum};
 use crate::server::Server;
@@ -130,8 +130,8 @@ components! {
         QueueProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, board: Board, look: Look, }
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
     "Overview":
-        /// `need_look`: the checks that need a suspect look.
-        OverviewProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, last_push: Option<LastPush>, sums: Vec<Sum>, of: Of, }
+        /// `checks`: each rule and package, and where its look is. What its reports wait for is in `sums`.
+        OverviewProps { email: String, repositories: Vec<String>, checks: Vec<CheckOf>, last_push: Option<LastPush>, sums: Vec<Sum>, of: Of, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
     "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }
     "Activity": ActivityProps { email: String, repositories: Vec<String>, calls: Calls, find: CallFind, }
@@ -314,10 +314,12 @@ async fn overview(
     of: Of,
 ) -> Result<OverviewProps, Reply> {
     need(of.repository.as_ref())?;
-    let (repositories, need_look) = looks(&server, of.repository.as_ref()).await?;
+    let checks =
+        checks::all(&server.database, of.repository.as_deref().unwrap_or_default()).await?;
+    let repositories = repositories(&server).await?;
     let sums = reports::sums(&server.database, of.repository.as_ref(), None, false).await?;
     let last_push = activity::last_push(&server.database, of.repository.as_ref()).await?;
-    Ok(OverviewProps { email: person.email, repositories, need_look, last_push, sums, of })
+    Ok(OverviewProps { email: person.email, repositories, checks, last_push, sums, of })
 }
 
 /// `/reports`: the list of the reports.

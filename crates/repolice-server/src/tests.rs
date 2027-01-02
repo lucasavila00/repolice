@@ -12,8 +12,8 @@ use tower::ServiceExt as _;
 
 use crate::activity::{Call, CallFind, Ending, Show, calls, last_push};
 use crate::checks::{
-    self, Answer, Found, Kind, Left, Outcome, Place, Taken, checked, done, fail, left, release,
-    repositories, take,
+    self, Answer, Found, Kind, Left, LookStep, Outcome, Place, Taken, checked, done, fail, left,
+    release, repositories, take,
 };
 use crate::config::{Config, Origin};
 use crate::mcp::{Said, Tools, no_task, told};
@@ -1427,6 +1427,19 @@ async fn one_ai_gets_the_tasks_of_a_batch_together(database: PgPool) {
     let tasks = taken(Kind::Suspect, ONE).await;
     assert_eq!(packages(&tasks), ["crates/list"]);
     assert!(tasks[0].task.base.is_some() && tasks[0].task.batch.is_none());
+}
+
+#[sqlx::test]
+async fn the_overview_says_where_each_look_is(database: PgPool) {
+    tables(&database).await;
+    let checks =
+        ["crates/list", "crates/map", "crates/text"].map(|one| check("no-panic", one, "1"));
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    looked(&database, vec![]).await;
+    look(&database, ONE).await.unwrap();
+    let steps: Vec<_> =
+        checks::all(&database, SHOP).await.unwrap().iter().map(|of| of.look).collect();
+    assert_eq!(steps, [LookStep::Done, LookStep::Runs, LookStep::Waits]);
 }
 
 #[sqlx::test]
