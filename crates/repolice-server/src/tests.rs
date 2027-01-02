@@ -1134,10 +1134,16 @@ async fn each_call_is_in_the_log_with_no_secret(database: PgPool) {
     let row = newest().await;
     assert_eq!((row.ending, row.job, row.has_job), (Ending::Ok, Some(job), false));
     let third = ticket_of(&call(&tools, "take", take.clone()).await);
-    call(&tools, "fail", json!({ "ticket": third, "why": format!("{third} does not work\0") }))
-        .await;
+    // Postgres has no text with this letter, so the call fails. The log has it too.
+    let why = json!({ "ticket": third, "why": format!("{third}\0 does not work") });
+    let person = Person { email: ANA.to_owned() };
+    assert!(tools.call("fail", why.as_object().unwrap().clone(), &person).await.is_err());
     let row = newest().await;
-    assert_eq!((row.ending, &row.input["why"]), (Ending::Ok, &json!("(hidden) does not work")));
+    assert_eq!((row.ending, &*row.said), (Ending::Error, "repolice failed: its log has the error"));
+    assert_eq!(row.input["why"], "(hidden) does not work");
+    call(&tools, "fail", json!({ "ticket": third, "why": "no access" })).await;
+    let row = newest().await;
+    assert_eq!((row.ending, &row.input["why"]), (Ending::Ok, &json!("no access")));
 
     let url = call(&tools, "push", json!({ "repository": SHOP })).await.text;
     let url = url.split_whitespace().find(|word| word.contains("/push/")).unwrap();
