@@ -36,8 +36,8 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     the result with done. \
     To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
     more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
-    repolice, with the exact name of the model that you run on, do it, send the result with done, and answer with the line that \
-    done or take gives for it. That line says what is left: only this tells you that the queue is empty. \
+    repolice, with the exact name of the model that you run on, do it, send the result with done, run the command that done \
+    gives, and then answer with the line that done or take gives for it. Only a line that starts with NO tells you that no work is left. \
     The server has a list of the models that can do each kind: when take refuses your model, tell the person, and try no other name. You call no take and read no code yourself. Start the \
     next subagent when one ends, until the person has what they asked for, or a line starts with NO or REFUSED. Run at most three at the same \
     time, or the number that the person says. With no subagents, do one task and stop. \
@@ -309,7 +309,7 @@ impl Tools {
             return Ok(Said::new(Ending::Empty, text));
         }
         let db = &mut *self.database.acquire().await?;
-        let left = checks::left(db, &self.config.models, &repository, &model).await?;
+        let left = checks::left(db, &repository, &model).await?;
         let text = no_task(&kinds, &model, &left);
         Ok(Said { line: last_line(&text), ..Said::new(Ending::Empty, text) })
     }
@@ -317,13 +317,14 @@ impl Tools {
     async fn done(&self, input: Map<String, Value>) -> Told {
         match read(input) {
             Ok(DoneInput { ticket, answer }) => {
-                let ended =
-                    checks::done(&self.database, &self.config.models, &ticket, &answer).await?;
+                let ended = checks::done(&self.database, &ticket, &answer).await?;
                 Ok(match ended {
                     Ok(Ended { said, line }) => {
                         let text = format!(
-                            "{said} Take no other task.\n\n{}\n\nYour last message is this line, and nothing more:\n\n{line}",
-                            remove_folder(&ticket),
+                            "{said} Take no other task. Two things are left, in this order:\n\n\
+                             1. Run this command, which removes the folder of this task: rm -rf {}\n\
+                             2. Then answer with this line, and nothing more:\n\n{line}",
+                            folder(&ticket),
                         );
                         let line = Some(format!("{said} {line}"));
                         Said { line, ..Said::new(Ending::Ok, text) }
@@ -340,7 +341,10 @@ impl Tools {
             Ok(FailInput { ticket, why }) => {
                 let ended = checks::fail(&self.database, &ticket, &why).await?;
                 Ok(Said::of(ended.map(|()| {
-                    format!("The task is free for another AI. {}", remove_folder(&ticket))
+                    format!(
+                        "The task is free for another AI. Now run this command, which removes the folder of this task: rm -rf {}",
+                        folder(&ticket)
+                    )
                 })))
             }
             Err(said) => Ok(said),
@@ -396,7 +400,7 @@ fn last_line(text: &str) -> Option<String> {
 }
 
 /// The answer of `take` when it has no task for this model. That this model can do no more is not the same as an empty queue.
-pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, line }: &Left) -> String {
+pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, .. }: &Left) -> String {
     let mut why = Vec::new();
     if *wait > 0 && kinds.contains(&Kind::Suspect) {
         // Each check that waits is for this model, except those that it failed too often.
@@ -421,7 +425,7 @@ pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, line }:
     let kind = if let [kind] = kinds { kind.name() } else { "open" };
     format!(
         "No {kind} task is there for you. You did no task. Your last message is this line, and nothing more:\n\n\
-         NO {kind} TASK. {why} Queue: {line}."
+         NO {kind} TASK. {why}"
     )
 }
 
@@ -429,11 +433,6 @@ pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, line }:
 /// so another folder.
 fn folder(ticket: &str) -> String {
     format!("/tmp/repolice/{}", ticket.chars().take(12).collect::<String>())
-}
-
-/// What an AI does when its task has an end.
-fn remove_folder(ticket: &str) -> String {
-    format!("Now remove the folder of this task: rm -rf {}", folder(ticket))
 }
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
