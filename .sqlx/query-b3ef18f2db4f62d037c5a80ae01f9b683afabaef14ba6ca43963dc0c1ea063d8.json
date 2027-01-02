@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash, batch, product_hash)\n           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[], $7::TEXT[], $8::TEXT[])\n           ON CONFLICT (repository, rule, package) DO UPDATE SET rule_hash = excluded.rule_hash, package_hash = excluded.package_hash,\n               product_hash = excluded.product_hash,\n               changed_at = now(), suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT\n             WHERE old.rule_hash <> excluded.rule_hash\n               OR CASE WHEN $9 AND old.product_hash <> '' THEN old.product_hash <> excluded.product_hash\n                       ELSE old.package_hash <> excluded.package_hash END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3ef18f2db4f62d037c5a80ae01f9b683afabaef14ba6ca43963dc0c1ea063d8"
+}

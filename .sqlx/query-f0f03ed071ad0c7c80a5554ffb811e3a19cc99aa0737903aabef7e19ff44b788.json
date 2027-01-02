@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, repository, package, rule, file, code, sentence, fact, state AS \"verdict: Verdict\", level AS \"level: Level\", why,\n                  found_at, reviewed_at,\n                  NOT EXISTS (\n                    SELECT FROM checks\n                      WHERE checks.repository = reports.repository AND checks.rules ? reports.rule AND checks.packages ? reports.package) AS \"archived!\" FROM reports WHERE id = $1",
+  "query": "SELECT id, rule, package, file, code, sentence, fact, state, why, level AS \"level: Level\" FROM reports\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')\n               ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "repository",
+        "name": "rule",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "reports",
-            "name": "repository"
+            "name": "rule"
           }
         }
       },
@@ -38,17 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "rule",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "rule"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "file",
         "type_info": "Text",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "code",
         "type_info": "Text",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "sentence",
         "type_info": "Text",
         "origin": {
@@ -81,7 +70,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "fact",
         "type_info": "Text",
         "origin": {
@@ -92,13 +81,24 @@
         }
       },
       {
-        "ordinal": 8,
-        "name": "verdict: Verdict",
+        "ordinal": 7,
+        "name": "state",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "reports",
             "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "why",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "why"
           }
         }
       },
@@ -112,50 +112,13 @@
             "name": "level"
           }
         }
-      },
-      {
-        "ordinal": 10,
-        "name": "why",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "why"
-          }
-        }
-      },
-      {
-        "ordinal": 11,
-        "name": "found_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "found_at"
-          }
-        }
-      },
-      {
-        "ordinal": 12,
-        "name": "reviewed_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "reports",
-            "name": "reviewed_at"
-          }
-        }
-      },
-      {
-        "ordinal": 13,
-        "name": "archived!",
-        "type_info": "Bool",
-        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Text",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -167,13 +130,9 @@
       false,
       false,
       false,
-      false,
       true,
-      true,
-      false,
-      true,
-      null
+      true
     ]
   },
-  "hash": "42a36a33cae23f606c5399207acff547d8d3f79ca9df4fb0e12149cb3e167f04"
+  "hash": "f0f03ed071ad0c7c80a5554ffb811e3a19cc99aa0737903aabef7e19ff44b788"
 }

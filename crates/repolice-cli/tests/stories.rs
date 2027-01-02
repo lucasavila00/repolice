@@ -152,7 +152,7 @@ fn push_sends_each_pair_of_a_commit_that_a_remote_has() {
     let sent: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(
         sent,
-        serde_json::json!({ "full_after_hours": 24, "checks": { "commit": hash("HEAD"), "checks": [check] } })
+        serde_json::json!({ "full_after_hours": 24, "skip_test_changes": true, "product_hashes": sent["product_hashes"], "batching": { "packages": {}, "rules": {} }, "checks": { "commit": hash("HEAD"), "checks": [check] } })
     );
 
     let (url, _) =
@@ -234,7 +234,10 @@ fn small_packages_are_a_batch_that_lint_asks_for() {
     repo.write("crates/text/src/long.rs", &"// A line.\n".repeat(1500));
     config(r#"{ "small": ["crates/text", "crates/list"] }"#);
     repo.commit();
-    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and batches.\n".to_owned()));
+    assert_eq!(
+        lint(),
+        (true, "A full check has 2 looks. An AI gets them in 1 parts.\n".to_owned())
+    );
 
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let (url, request) =
@@ -243,16 +246,17 @@ fn small_packages_are_a_batch_that_lint_asks_for() {
     let request = request.join().unwrap();
     let sent: serde_json::Value =
         serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-    let [check] = &sent["checks"]["checks"].as_array().unwrap()[..] else { panic!("{sent}") };
-    assert_eq!(check["package"], "batch:small");
-    assert_eq!(check["packages"], serde_json::json!(["crates/list", "crates/text"]));
-    assert_eq!(check["package_hash"].as_str().unwrap().split(' ').count(), 2);
+    assert_eq!(sent["checks"]["checks"].as_array().unwrap().len(), 2);
+    assert_eq!(sent["batching"]["packages"]["small"].as_array().unwrap().len(), 2);
 
     repo.write("repolice/rules/no-copy.md", RULE);
     let both = r#"{ "workspaces": ["Cargo.toml"], "exclude": ["crates/list"], "batching": { "rules": { "good": ["no-panic", "no-copy"] } } }"#;
     repo.write("repolice.json", both);
     repo.commit();
-    assert_eq!(lint(), (true, "A full check has 1 looks, at 1 packages and batches.\n".to_owned()));
+    assert_eq!(
+        lint(),
+        (true, "A full check has 2 looks. An AI gets them in 1 parts.\n".to_owned())
+    );
 
     for (batches, why) in [
         (r#"{ "small": ["crates/list"] }"#, "needs two parts or more"),
@@ -266,4 +270,38 @@ fn small_packages_are_a_batch_that_lint_asks_for() {
         let said = repo.refused(&["lint"]);
         assert!(said.contains(why), "{said}");
     }
+}
+
+#[test]
+fn a_test_changes_only_one_of_the_two_hashes() {
+    let repo = Repo::new();
+    let pushed = |option: &[&str]| {
+        repo.commit();
+        repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let (url, request) =
+            server("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+        repo.ok(&[&["push", "--full-after-hours", "24"], option, &[&*url]].concat());
+        let request = request.join().unwrap();
+        let sent: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+        let all = text(&sent["checks"]["checks"][0]["package_hash"]);
+        (all, text(&sent["product_hashes"]["crates/list"]), sent["skip_test_changes"] == true)
+    };
+    repo.write("a", "1");
+    let (all, product, skips) = pushed(&[]);
+    assert!(skips);
+    // The first tests of the package, in a file of its own and inline.
+    repo.write("crates/list/tests/a.rs", "#[test]\nfn a() {}\n");
+    repo.write(
+        "crates/list/src/lib.rs",
+        &format!("{CODE}\n#[cfg(test)]\nmod tests {{\n    // }}\n}}\n"),
+    );
+    let (new_all, same, skips) = pushed(&["--skip-test-changes=false"]);
+    assert!(!skips && new_all != all);
+    assert_eq!(same, product);
+    repo.write("crates/list/src/lib.rs", "//! Nothing.\n");
+    assert_ne!(pushed(&["--skip-test-changes=true"]).1, product);
+    let wrong = ["push", "--full-after-hours", "24", "--skip-tests", "http://127.0.0.1:1/push/key"];
+    assert!(repo.refused(&wrong).contains("--skip-test-changes=<true|false>"));
 }

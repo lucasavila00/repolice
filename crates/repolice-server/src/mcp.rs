@@ -22,7 +22,7 @@ use sqlx::PgPool;
 use crate::activity::{Ending, Started};
 use crate::answer::Failure;
 use crate::checked;
-use crate::checks::{self, Answer, Ended, Kind, Left, Report, Taken, Task};
+use crate::checks::{self, Answer, Ended, Kind, Left, Report, Still, Taken, Task};
 use crate::config::Config;
 use crate::models::model_name;
 use crate::push;
@@ -34,9 +34,9 @@ pub type Service = StreamableHttpService<Tools, NeverSessionManager>;
 const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text. This is its queue. \
     To do one task: call take with the repository of the person (<owner>/<name> on GitHub), do what its answer says, and send \
     the result with done. \
-    To do more than one task, use subagents, one new subagent for each task: with many tasks in one context, each step costs \
-    more and the answers get worse. Say to each subagent: take one task of this repository and this kind from the MCP server \
-    repolice, with the exact name of the model that you run on, do it, send the result with done, run the command that done \
+    To do more than one task, use subagents, one new subagent for each call of take: with many tasks in one context, each step costs \
+    more and the answers get worse. One take can give a few small tasks that belong together: the same subagent does them all. Say to each subagent: call take one time for this repository and this kind on the MCP server \
+    repolice, with the exact name of the model that you run on, do what it gives, send the result of each task with done, run the command that done \
     gives, and then answer with the line that done or take gives for it. Only a line that starts with NO tells you that no work is left. \
     The server has a list of the models that can do each kind: when take refuses your model, tell the person, and try no other name. You call no take and read no code yourself. Start the \
     next subagent when one ends, until the person has what they asked for, or a line starts with NO or REFUSED. Run at most three at the same \
@@ -148,7 +148,7 @@ impl ServerHandler for Tools {
             ),
             tool::<TakeInput>(
                 "take",
-                "Gives the next task of a repository for your model, with all that is necessary to do it. Nobody else gets this task for two hours.",
+                "Gives the next task of a repository for your model, with all that is necessary to do it. It can give more than one, when they are small and belong together. Nobody else gets them for two hours.",
             ),
             tool::<DoneInput>(
                 "done",
@@ -274,7 +274,8 @@ impl Tools {
             "In a checkout of https://github.com/{repository}, at the newest commit of its main branch, run this command in the \
              next five minutes:\n\nrepolice push --full-after-hours HOURS {}\n\n\
              Write a number for HOURS: a package that did not change for this time gets one more look at all its code, after the \
-             look at its changes. Each such look costs as much as a first one. The person says the number: with none, ask.\n\n\
+             look at its changes. Each such look costs as much as a first one. The person says the number: with none, ask. A change of only tests needs no new look. Only \
+             when the person wants one, add --skip-test-changes=false before the URL.\n\n\
              If the program is not there, or is too old for this command, install it first: {INSTALL}",
             push::url(&self.config, repository.clone())?
         );
@@ -298,12 +299,18 @@ impl Tools {
             Ok(kinds) => kinds,
             Err(why) => return Ok(Said::new(Ending::Refused, why)),
         };
-        let task = checks::take(&self.database, &repository, &kinds, &model, &person.email).await?;
-        if let Some(task) = task {
-            let Check { rule, package, .. } = &task.task.check;
-            let line = format!("Task {}: {} {rule} {package}.", task.id, task.kind.name());
-            let text = told(&repository, &task)?;
-            return Ok(Said { ending: Ending::Ok, text, line: Some(line), job: Some(task.id) });
+        let tasks =
+            checks::take(&self.database, &repository, &kinds, &model, &person.email).await?;
+        if let Some(first) = tasks.first() {
+            let line =
+                |Taken {
+                     id, kind, task: Task { check: Check { rule, package, .. }, .. }, ..
+                 }: &Taken| {
+                    format!("Task {id}: {} {rule} {package}.", kind.name())
+                };
+            let line = tasks.iter().map(line).collect::<Vec<_>>().join(" ");
+            let text = told(&repository, &tasks)?;
+            return Ok(Said { ending: Ending::Ok, text, line: Some(line), job: Some(first.id) });
         }
         if checks::is_paused(&self.database, &repository).await? {
             let text = format!(
@@ -322,13 +329,17 @@ impl Tools {
             Ok(DoneInput { ticket, answer }) => {
                 let ended = checks::done(&self.database, &ticket, &answer).await?;
                 Ok(match ended {
-                    Ok(Ended { said, line }) => {
-                        let text = format!(
-                            "{said} Take no other task. Two things are left, in this order:\n\n\
+                    Ok(Ended { said, line, still: Still { folder, tasks } }) => {
+                        let text = if tasks > 0 {
+                            format!("{said} {}", go_on(tasks))
+                        } else {
+                            format!(
+                                "{said} Take no other task. Two things are left, in this order:\n\n\
                              1. Run this command, which removes the folder of this task: rm -rf {}\n\
                              2. Then answer with this line, and nothing more:\n\n{line}",
-                            folder(&ticket),
-                        );
+                                path(&folder),
+                            )
+                        };
                         let line = Some(format!("{said} {line}"));
                         Said { line, ..Said::new(Ending::Ok, text) }
                     }
@@ -343,11 +354,13 @@ impl Tools {
         match read(input) {
             Ok(FailInput { ticket, why }) => {
                 let ended = checks::fail(&self.database, &ticket, &why).await?;
-                Ok(Said::of(ended.map(|()| {
-                    format!(
-                        "The task is free for another AI. Now run this command, which removes the folder of this task: rm -rf {}",
-                        folder(&ticket)
-                    )
+                Ok(Said::of(ended.map(|Still { folder, tasks }| {
+                    let next = if tasks > 0 {
+                        go_on(tasks)
+                    } else {
+                        format!("Now run this command, which removes the folder of this task: rm -rf {}", path(&folder))
+                    };
+                    format!("The task is free for another AI. {next}")
                 })))
             }
             Err(said) => Ok(said),
@@ -432,47 +445,75 @@ pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, .. }: &
     )
 }
 
-/// The folder with the files of one task, on the computer of the AI. Another AI that gets the same task later has another ticket, and
-/// so another folder.
-fn folder(ticket: &str) -> String {
-    format!("/tmp/repolice/{}", ticket.chars().take(12).collect::<String>())
+/// What an AI does when it still has tasks that it took together.
+fn go_on(tasks: usize) -> String {
+    format!(
+        "You took more than one task, and {tasks} of them have no answer yet. Keep the folder, and go on with the next one: the last \
+         `done` says what comes after it."
+    )
 }
 
-/// A task, as the AI reads it: what is its own, and then the prompt of its kind.
-pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
-    let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports, .. } = task;
-    let (rules, packages) = (check.all_rules(), check.all_packages());
-    let files: Vec<_> = rules.iter().map(|rule| format!("repolice/rules/{rule}.md")).collect();
-    let mut text = format!(
-        "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\nRule: {}\nPackage: {}\n\n",
-        files.join(", "),
-        packages.join(", "),
+/// The folder with the files of a task, on the computer of the AI.
+fn path(folder: &str) -> String {
+    format!("/tmp/repolice/{folder}")
+}
+
+/// The tasks that an AI took, as it reads them: what each one has of its own, and then the prompt of their kind.
+pub fn told(repository: &str, tasks: &[Taken]) -> Result<String, Failure> {
+    let [first, others @ ..] = tasks else { return Err("there is no task to tell".into()) };
+    let Taken { kind, ticket, task: Task { commit, .. }, .. } = first;
+    let files = format!(
+        include_str!("../prompts/files.md"),
+        commit = commit,
+        folder = path(&checks::folder(ticket))
     );
-    if rules.len() > 1 || packages.len() > 1 {
-        text += include_str!("../prompts/batch.md");
-        text += "\n";
-    }
-    text += &format!(include_str!("../prompts/files.md"), commit = commit, folder = folder(ticket));
-    if kind.is_look() {
-        if let Some(base) = base {
-            let place = |report: &Report| json!({ "number": report.id, "package": report.package, "file": report.file, "code": report.code, "rule": report.sentence });
-            let known =
-                serde_json::to_string_pretty(&reports.iter().map(place).collect::<Vec<_>>())?;
-            text += &format!(
-                "Before: {base}\nDifference: git diff {base} {commit} -- {}\nOpen reports:\n{known}\n\n{}",
-                packages.join(" "),
-                include_str!("../prompts/difference.md"),
-            );
+    let head = format!("Repository: https://github.com/{repository}\nCommit: {commit}\n");
+    let mut text = if others.is_empty() {
+        format!("{}{head}\n{files}{}", name(first), own(first)?)
+    } else {
+        let mut text = format!("{head}\n{}\n{files}", include_str!("../prompts/batch.md"));
+        for (at, task) in tasks.iter().enumerate() {
+            text +=
+                &format!("# Task {} of {}\n\n{}{}\n", at + 1, tasks.len(), name(task), own(task)?);
         }
-        return Ok(format!("{text}\n{}", include_str!("../prompts/suspect.md")));
+        text
+    };
+    if tasks.iter().any(|task| task.task.base.is_some()) {
+        text += include_str!("../prompts/difference.md");
+    }
+    let prompt = match kind {
+        Kind::Suspect | Kind::Hint => include_str!("../prompts/suspect.md"),
+        Kind::Review => include_str!("../prompts/review.md"),
+        Kind::Decide => {
+            text += concat!("\n", include_str!("../prompts/decide.md"));
+            include_str!("../prompts/review.md")
+        }
+    };
+    Ok(format!("{text}\n{prompt}"))
+}
+
+/// The ticket of a task, and its rule and package.
+fn name(
+    Taken { ticket, task: Task { check: Check { rule, package, .. }, .. }, .. }: &Taken,
+) -> String {
+    format!("Ticket: {ticket}\nRule: repolice/rules/{rule}.md\nPackage: {package}\n")
+}
+
+/// What the AI needs for this task, and for no other one.
+fn own(Taken { kind, task, reports, .. }: &Taken) -> Result<String, Failure> {
+    let Task { commit, check: Check { package, .. }, before, base, .. } = task;
+    if kind.is_look() {
+        let Some(base) = base else { return Ok(String::new()) };
+        let place = |report: &Report| json!({ "number": report.id, "file": report.file, "code": report.code, "rule": report.sentence });
+        let known = serde_json::to_string_pretty(&reports.iter().map(place).collect::<Vec<_>>())?;
+        return Ok(format!(
+            "Before: {base}\nDifference: git diff {base} {commit} -- {package}\nOpen reports:\n{known}\n\n"
+        ));
     }
     let reports = serde_json::to_string_pretty(reports)?;
-    let judgements: Vec<_> =
-        packages.iter().map(|package| format!("{package}/repolice-judgements.md")).collect();
-    text += &format!("Judgements: {}\nReports:\n{reports}\n", judgements.join(", "));
+    let mut text = format!("Judgements: {package}/repolice-judgements.md\nReports:\n{reports}\n");
     if *kind == Kind::Decide {
-        let before = serde_json::to_string_pretty(before)?;
-        text += &format!("The two reviews:\n{before}\n\n{}", include_str!("../prompts/decide.md"));
+        text += &format!("The two reviews:\n{}\n", serde_json::to_string_pretty(before)?);
     }
-    Ok(format!("{text}\n{}", include_str!("../prompts/review.md")))
+    Ok(text)
 }

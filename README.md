@@ -4,7 +4,7 @@ repolice is a linter. Its rules are free-form text, so a model does the matching
 
 The rules are the goals of your repository, in files next to its code. You can put as many agents as you want on them.
 
-It checks the packages that changed, one rule and one package at a time. You write which models can do which step. One of them looks at each check, and other ones can give hints. The first look of a model is about the full package, and its next ones are about what changed. When a package did not change for some hours, the next `repolice push` asks for one more full look: you say how many hours, with `--full-after-hours`. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
+It checks the packages that changed, one rule and one package at a time. You write which models can do which step. One of them looks at each check, and other ones can give hints. The first look of a model is about the full package, and its next ones are about what changed. When a package did not change for some hours, the next `repolice push` asks for one more full look: you say how many hours, with `--full-after-hours`. A change of only tests asks for no look, but with `--skip-test-changes=false` it does. Your AI agent, such as Claude Code or OpenCode, takes a task, does it in its own way, and gives the answer back. You get a list of checked reports.
 
 One server has many repositories. Each person who can sign in sees all of them.
 
@@ -34,7 +34,7 @@ The packages are the members of a workspace of cargo, of pnpm, or of the two.
    }
    ```
 
-   Each rule has one task for each package, so a small package costs too much. `batching` puts small packages, or rules with questions that are near to each other, in one task: the look, its reviews and the decision. Each report still has its own rule and package. `repolice lint` says which packages are too small.
+   Each rule has one task for each package, so a small package costs too much. `batching` names small packages, or rules with questions that are near to each other, that one AI does together: the looks, the reviews and the decisions. Each rule and package is still a task of its own, with its own answer and its own reports, so a change of one package asks for nothing in the others. `repolice lint` says which packages are too small.
 
 2. Write each rule in its own file, `repolice/rules/<name>.md`: its goal, the questions that an agent answers about the package before it searches, what breaks the rule, and what does not. **[Write a rule](docs/writing-rules.md)** says how, and why agents give weak answers to a naive rule.
 

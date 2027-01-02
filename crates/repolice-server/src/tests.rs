@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use repolice_core::{Check, Checks, Push};
+use repolice_core::{Batching, Check, Checks, Push};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
@@ -46,8 +46,6 @@ fn check(rule: &str, package: &str, hash: &str) -> Check {
         package: package.to_owned(),
         rule_hash: format!("{rule}-{hash}"),
         package_hash: format!("{package}-1"),
-        rules: vec![],
-        packages: vec![],
     }
 }
 
@@ -66,7 +64,6 @@ fn place(file: &str) -> Place {
         file: file.to_owned(),
         code: "list[0]".to_owned(),
         rule: "A function never panics.".to_owned(),
-        rule_name: None,
         fact: "An empty list panics.".to_owned(),
     }
 }
@@ -96,7 +93,20 @@ async fn push_after(
     checks: &[Check],
 ) -> Result<u64, crate::answer::Failure> {
     let checks = Checks { commit: commit.to_owned(), checks: checks.to_vec() };
-    checks::push(database, repository, &Push { full_after_hours, checks }).await
+    // With no tests in a package, its two hashes change together.
+    let product_hashes = checks
+        .checks
+        .iter()
+        .map(|check| (check.package.clone(), check.package_hash.clone()))
+        .collect();
+    let sent = Push {
+        full_after_hours,
+        skip_test_changes: true,
+        product_hashes,
+        batching: Batching::default(),
+        checks,
+    };
+    checks::push(database, repository, &sent).await
 }
 
 async fn push(
@@ -139,22 +149,22 @@ fn web_app() -> WebApp {
 
 async fn next(database: &PgPool, kind: Option<Kind>) -> Option<Taken> {
     let kinds = kind.map_or(vec![Kind::Suspect, Kind::Review, Kind::Decide], |kind| vec![kind]);
-    take(database, SHOP, &kinds, ONE, ANA).await.unwrap()
+    take(database, SHOP, &kinds, ONE, ANA).await.unwrap().into_iter().next()
 }
 
 /// The next review of the other model.
 async fn second(database: &PgPool) -> Option<Taken> {
-    take(database, SHOP, &[Kind::Review], FOUR, ANA).await.unwrap()
+    take(database, SHOP, &[Kind::Review], FOUR, ANA).await.unwrap().into_iter().next()
 }
 
 /// The next suspect task of a model.
 async fn look(database: &PgPool, model: &str) -> Option<Taken> {
-    take(database, SHOP, &[Kind::Suspect], model, ANA).await.unwrap()
+    take(database, SHOP, &[Kind::Suspect], model, ANA).await.unwrap().into_iter().next()
 }
 
 /// The next hint task of a model.
 async fn hint(database: &PgPool, model: &str) -> Option<Taken> {
-    take(database, SHOP, &[Kind::Hint], model, ANA).await.unwrap()
+    take(database, SHOP, &[Kind::Hint], model, ANA).await.unwrap().into_iter().next()
 }
 
 /// The look that a check needs: it finds these places.
@@ -234,7 +244,7 @@ async fn a_place_becomes_a_checked_report(database: PgPool) {
     assert_eq!(push(&database, SHOP, "c1", &checks).await.unwrap(), 2);
     // The same checks at another commit need no new look.
     assert_eq!(push(&database, SHOP, "c2", &checks).await.unwrap(), 0);
-    assert!(take(&database, "acme/other", &[Kind::Suspect], ONE, ANA).await.unwrap().is_none());
+    assert!(take(&database, "acme/other", &[Kind::Suspect], ONE, ANA).await.unwrap().is_empty());
 
     let (list, text) = (next(&database, None).await.unwrap(), next(&database, None).await.unwrap());
     assert_eq!(
@@ -528,7 +538,7 @@ async fn a_right_outcome_needs_a_level(database: PgPool) {
     // The two reviews of the other report are in the `decide` task.
     let decide = next(&database, None).await.unwrap();
     assert_eq!((decide.kind, files(&decide)), (Kind::Decide, vec!["b.rs"]));
-    told(SHOP, &decide).unwrap();
+    told(SHOP, from_ref(&decide)).unwrap();
 }
 
 #[sqlx::test]
@@ -544,7 +554,7 @@ async fn two_different_models_do_the_two_reviews(database: PgPool) {
 
     let same = model_name("openrouter/deepseek/deepseek-v4.1-flash-1214:floor");
     let kinds = [Kind::Suspect, Kind::Review];
-    assert!(take(&database, SHOP, &kinds, &same, ANA).await.unwrap().is_none());
+    assert!(take(&database, SHOP, &kinds, &same, ANA).await.unwrap().is_empty());
     let db = &mut *database.acquire().await.unwrap();
     let text = no_task(&[Kind::Review], ONE, &left(db, SHOP, ONE).await.unwrap());
     assert!(
@@ -558,7 +568,7 @@ async fn two_different_models_do_the_two_reviews(database: PgPool) {
 
     // A failure of the second review changes nothing. Its text says nothing of the first one.
     let task = second(&database).await.unwrap();
-    let text = told(SHOP, &task).unwrap();
+    let text = told(SHOP, from_ref(&task)).unwrap();
     assert!(!text.contains(ONE) && !text.contains("calls it with an empty list"), "{text}");
     fail(&database, &task.ticket, "no access").await.unwrap().unwrap();
     assert!(next(&database, Some(Kind::Review)).await.is_none());
@@ -569,7 +579,7 @@ async fn two_different_models_do_the_two_reviews(database: PgPool) {
     assert!(next(&database, Some(Kind::Review)).await.is_none());
     let task = second(&database).await.unwrap();
     assert_eq!((&*task.task.commit, &*task.task.check.rule_hash), ("c2", "no-panic-2"));
-    assert!(told(SHOP, &task).unwrap().contains("c2"));
+    assert!(told(SHOP, from_ref(&task)).unwrap().contains("c2"));
     answer(&database, &task, Answer::Outcomes(vec![right()])).await.unwrap();
     assert_eq!(checked(&database, SHOP, None).await.unwrap().0.len(), 1);
     let hash: String =
@@ -688,7 +698,7 @@ async fn a_look_at_a_change_says_which_reports_it_touches(database: PgPool) {
     push(&database, SHOP, "c2", &code("p2")).await.unwrap();
     let change = look(&database, ONE).await.unwrap();
     let numbers = numbers(&change, &["a.rs", "b.rs"]);
-    let text = told(SHOP, &change).unwrap();
+    let text = told(SHOP, from_ref(&change)).unwrap();
     for number in &numbers {
         assert!(text.contains(&format!(r#""number": {number}"#)), "{text}");
     }
@@ -833,7 +843,7 @@ async fn a_hint_never_moves_a_check(database: PgPool) {
     assert_eq!(first.kind, Kind::Hint);
     assert!(hint(&database, THREE).await.is_none());
     // It reads the same text as a suspect task.
-    let text = told(SHOP, &first).unwrap();
+    let text = told(SHOP, from_ref(&first)).unwrap();
     assert!(text.contains(include_str!("../prompts/suspect.md")) && !text.contains("hint"));
     answer(&database, &first, found(vec![place("a.rs")])).await.unwrap();
     assert!(hint(&database, THREE).await.is_none());
@@ -851,7 +861,7 @@ async fn a_hint_never_moves_a_check(database: PgPool) {
 
     // A model that gave a hint can do the suspect task too. A full check shows it no places of other models.
     let own = hint(&database, TWO).await.unwrap();
-    assert!(own.reports.is_empty() && !told(SHOP, &own).unwrap().contains("a.rs"));
+    assert!(own.reports.is_empty() && !told(SHOP, from_ref(&own)).unwrap().contains("a.rs"));
     answer(&database, &own, found(vec![])).await.unwrap();
     let late = hint(&database, "four").await.unwrap();
     let suspect = look(&database, TWO).await.unwrap();
@@ -1033,7 +1043,9 @@ async fn agents_at_the_same_time_look_at_different_checks(database: PgPool) {
     let ask = async |kind: Kind, models: &[&'static str]| {
         let asks = models.iter().map(|model| {
             let (database, model) = (database.clone(), *model);
-            tokio::spawn(async move { take(&database, SHOP, &[kind], model, ANA).await.unwrap() })
+            tokio::spawn(async move {
+                take(&database, SHOP, &[kind], model, ANA).await.unwrap().into_iter().next()
+            })
         });
         let mut packages = Vec::new();
         for ask in asks.collect::<Vec<_>>() {
@@ -1243,15 +1255,15 @@ async fn each_model_looks_at_what_changed_after_its_own_last_look(database: PgPo
     };
     let first = suspect("c1", "r1").await;
     assert_eq!(first.task.base, None);
-    assert!(!told(SHOP, &first).unwrap().contains("git diff"));
+    assert!(!told(SHOP, from_ref(&first)).unwrap().contains("git diff"));
     answer(&database, &first, found(vec![place("a.rs")])).await.unwrap();
 
     let second = suspect("c2", "r1").await;
-    let text = told(SHOP, &second).unwrap();
+    let text = told(SHOP, from_ref(&second)).unwrap();
     assert!(text.contains("Difference: git diff c1 c2 -- crates/list\n"), "{text}");
     // Each task has a folder of its own, with the files of its commit.
     let folder = |task: &Taken, commit: &str| {
-        let text = told(SHOP, task).unwrap();
+        let text = told(SHOP, from_ref(task)).unwrap();
         let (_, rest) = text.split_once("git worktree add --detach ").unwrap();
         let (folder, rest) = rest.split_once(' ').unwrap();
         assert!(rest.starts_with(&format!("{commit}\n")) && text.contains("-exec rm -rf '{}' +"));
@@ -1349,68 +1361,102 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
 }
 
 #[sqlx::test]
-async fn one_task_looks_at_a_batch_of_rules_and_packages(database: PgPool) {
+async fn one_ai_gets_the_tasks_of_a_batch_together(database: PgPool) {
     tables(&database).await;
-    push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
-    looked(&database, vec![place("a.rs")]).await;
-    let review = next(&database, None).await.unwrap();
-    agree(&database, &review, vec![right()]).await;
-
-    // A report keeps its rule and its package. The batch has a full look.
-    let list = |names: &[&str]| names.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
-    let batch = |packages: &[&str]| Check {
-        rules: list(&["no-copy", "no-panic"]),
-        packages: list(packages),
-        package_hash: packages.join(" "),
-        ..check("batch:good", "batch:small", "1")
+    let changed = Check { package_hash: "new".to_owned(), ..check("no-panic", "crates/list", "1") };
+    let packages = ["crates/list", "crates/map", "crates/text"];
+    let checks = packages.map(|package| check("no-panic", package, "1"));
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    // To be in a batch is no change of a check.
+    let pushed = async |commit: &str, checks: &[Check]| {
+        let batching = json!({ "packages": { "small": ["crates/list", "crates/text"] } });
+        let hashes = checks.iter().map(|one| (one.package.clone(), one.package_hash.clone()));
+        let sent = Push {
+            full_after_hours: 24,
+            skip_test_changes: true,
+            product_hashes: hashes.collect(),
+            batching: serde_json::from_value(batching).unwrap(),
+            checks: Checks { commit: commit.to_owned(), checks: checks.to_vec() },
+        };
+        checks::push(&database, SHOP, &sent).await.unwrap()
     };
-    let two = batch(&["crates/list", "crates/text"]);
-    assert_eq!(push(&database, SHOP, "c2", from_ref(&two)).await.unwrap(), 1);
-    assert_eq!(right_files(&database).await, ["a.rs"]);
-    let task = look(&database, ONE).await.unwrap();
-    assert_eq!(task.task.base, None);
-    let text = told(SHOP, &task).unwrap();
-    let head = "Rule: repolice/rules/no-copy.md, repolice/rules/no-panic.md\nPackage: crates/list, crates/text\n";
-    assert!(text.contains(head) && text.contains("This task is a batch"), "{text}");
-    let of = |rule: &str, file: &str| Place { rule_name: Some(rule.to_owned()), ..place(file) };
-    for (wrong, why) in [
-        (place("crates/list/a.rs"), "one of no-copy, no-panic"),
-        (of("no-loop", "crates/list/a.rs"), "one of no-copy, no-panic"),
-        (of("no-panic", "a.rs"), "`crates/list/src/lib.rs`"),
-        (of("no-panic", "crates/listed/a.rs"), "`crates/list/src/lib.rs`"),
-    ] {
-        let refused = answer(&database, &task, found(vec![wrong])).await.unwrap_err();
-        assert!(refused.contains(why), "{refused}");
+    assert_eq!(pushed("c1", &checks).await, 0);
+    let taken =
+        async |kind: Kind, model: &str| take(&database, SHOP, &[kind], model, ANA).await.unwrap();
+    let packages = |tasks: &[Taken]| {
+        tasks.iter().map(|task| task.task.check.package.clone()).collect::<Vec<_>>()
+    };
+    let tasks = taken(Kind::Suspect, ONE).await;
+    assert_eq!(packages(&tasks), ["crates/list", "crates/text"]);
+    let text = told(SHOP, &tasks).unwrap();
+    for part in
+        ["You have more than one task", "# Task 2 of 2", &*tasks[0].ticket, &*tasks[1].ticket]
+    {
+        assert!(text.contains(part), "{part}: {text}");
     }
-    let places = vec![of("no-panic", "crates/list/a.rs"), of("no-copy", "crates/text/b.rs")];
-    answer(&database, &task, found(places)).await.unwrap();
-    let review = next(&database, None).await.unwrap();
-    let [report] = &review.reports[..] else { panic!("{:?}", review.reports) };
-    assert_eq!(
-        (&*report.rule, &*report.package, &*report.file),
-        ("no-copy", "crates/text", "b.rs")
-    );
-    let text = told(SHOP, &review).unwrap();
-    let judgements = "crates/list/repolice-judgements.md, crates/text/repolice-judgements.md";
-    assert!(text.contains(judgements), "{text}");
-    agree(&database, &review, vec![right()]).await;
+    assert!(!text.contains("# The change"));
+    assert_eq!(text.matches("git worktree add").count(), 1);
 
-    // A look at a change is about all the folders. A new package in the batch needs a full one.
-    let changed = Check { package_hash: "new".to_owned(), ..two };
-    push(&database, SHOP, "c3", &[changed]).await.unwrap();
-    let task = look(&database, ONE).await.unwrap();
-    assert_eq!(task.reports.len(), 2);
-    let text = told(SHOP, &task).unwrap();
-    assert!(text.contains("git diff c2 c3 -- crates/list crates/text\n"), "{text}");
-    answer(&database, &task, found(vec![])).await.unwrap();
-    push(&database, SHOP, "c4", &[batch(&["crates/list", "crates/math", "crates/text"])])
-        .await
-        .unwrap();
-    assert_eq!(look(&database, ONE).await.unwrap().task.base, None);
+    // Each one has an answer of its own, and the folder stays until the last one.
+    let tools = Tools::new(Arc::new(config()), database.clone());
+    let sent = async |task: &Taken, file: &str| {
+        let answer = found(vec![place(file)]);
+        call(&tools, "done", json!({ "ticket": task.ticket, "answer": answer })).await.text
+    };
+    let said = sent(&tasks[0], "a.rs").await;
+    assert!(said.contains("1 of them have no answer yet") && !said.contains("rm -rf"), "{said}");
+    let said = sent(&tasks[1], "b.rs").await;
+    let folder = format!("rm -rf /tmp/repolice/{}\n", checks::folder(&tasks[0].ticket));
+    assert!(said.contains(&folder), "{said}");
 
-    // Without the batch, the reports are still there. One whose package is out closes.
-    push(&database, SHOP, "c5", &[check("no-panic", "crates/list", "1")]).await.unwrap();
-    assert_eq!(right_files(&database).await, ["a.rs"]);
+    // The reviews too. A task that comes back is alone, and no more in the count of the others.
+    let tasks = taken(Kind::Review, ONE).await;
+    assert_eq!(packages(&tasks), ["crates/list", "crates/text"]);
+    let [list, text] = &tasks[..] else { panic!() };
+    assert_eq!((files(list), files(text)), (vec!["a.rs"], vec!["b.rs"]));
+    let still = fail(&database, &text.ticket, "no disk").await.unwrap().unwrap();
+    assert_eq!(still.tasks, 1);
+    answer(&database, list, Answer::Outcomes(vec![right()])).await.unwrap();
+    assert_eq!(packages(&taken(Kind::Review, ONE).await), ["crates/text"]);
+    assert_eq!(packages(&taken(Kind::Review, FOUR).await), ["crates/list"]);
+
+    // A change of one package asks for nothing in the others.
+    assert_eq!(packages(&taken(Kind::Suspect, ONE).await), ["crates/map"]);
+    let [_, map, text] = checks;
+    assert_eq!(pushed("c2", &[changed, map, text]).await, 1);
+    let tasks = taken(Kind::Suspect, ONE).await;
+    assert_eq!(packages(&tasks), ["crates/list"]);
+    assert!(tasks[0].task.base.is_some() && tasks[0].task.batch.is_none());
+}
+
+#[sqlx::test]
+async fn a_change_of_only_tests_needs_a_look_only_when_the_push_says_so(database: PgPool) {
+    tables(&database).await;
+    let pushed = async |skip_test_changes: bool, all: &str, product: &str| {
+        let checks =
+            vec![Check { package_hash: all.to_owned(), ..check("no-panic", "crates/list", "1") }];
+        let sent = Push {
+            full_after_hours: 24,
+            skip_test_changes,
+            product_hashes: [("crates/list".to_owned(), product.to_owned())].into(),
+            batching: Batching::default(),
+            checks: Checks { commit: format!("{all}-{product}"), checks },
+        };
+        checks::push(&database, SHOP, &sent).await.unwrap()
+    };
+    assert_eq!(pushed(true, "a1", "p1").await, 1);
+    looked(&database, vec![]).await;
+    // A check of before the second hash gets it with no look.
+    sqlx::query("UPDATE checks SET product_hash = ''").execute(&database).await.unwrap();
+    assert_eq!(pushed(true, "a1", "p1").await, 0);
+
+    assert_eq!(pushed(true, "a2", "p1").await, 0);
+    assert_eq!(need(&database).await, 0);
+    // The change of the tests is not lost, and the other value has nothing new after its look.
+    assert_eq!(pushed(false, "a2", "p1").await, 1);
+    looked_at_change(&database, vec![], &[]).await;
+    assert_eq!((pushed(true, "a2", "p1").await, pushed(false, "a2", "p1").await), (0, 0));
+    assert_eq!(pushed(true, "a3", "p2").await, 1);
 }
 
 /// The migration runs on the jobs of a real queue: nothing of them is lost.
@@ -1534,7 +1580,14 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
     let app = router(&Server::new(config, web_app(), database.clone()).unwrap());
     let checks =
         Checks { commit: "c1".to_owned(), checks: vec![check("no-panic", "crates/list", "1")] };
-    let checks = Push { full_after_hours: 24, checks };
+    let product_hashes = [("crates/list".to_owned(), "p".to_owned())].into();
+    let checks = Push {
+        full_after_hours: 24,
+        skip_test_changes: true,
+        product_hashes,
+        batching: Batching::default(),
+        checks,
+    };
     let send = async |path: &str| {
         let request = Request::post(path).header(header::CONTENT_TYPE, "application/json");
         let request = request.body(Body::from(serde_json::to_vec(&checks).unwrap())).unwrap();
@@ -1579,7 +1632,7 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
     assert_eq!((rows[1].ending, &*rows[1].said), (Ending::Ok, added.1.trim()));
     assert_eq!(
         rows[1].input,
-        json!({ "repository": SHOP, "commit": "c1", "checks": 1, "full_after_hours": 24 })
+        json!({ "repository": SHOP, "commit": "c1", "checks": 1, "full_after_hours": 24, "skip_test_changes": true })
     );
     assert!(!log_text(&database).await.contains(path.strip_prefix("/push/").unwrap()));
     let last =

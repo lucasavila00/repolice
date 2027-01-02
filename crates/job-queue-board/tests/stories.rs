@@ -1,7 +1,7 @@
 //! The board of a queue that has nothing to do with repolice.
 use std::time::Duration;
 
-use job_queue::{NewJob, add, complete, migrate, no_source, pause_queue, take};
+use job_queue::{NewJob, Which, add, complete, migrate, no_source, pause_queue, take};
 use job_queue_board::{Board, Look, State, board, job};
 use serde_json::json;
 use sqlx::PgPool;
@@ -26,10 +26,17 @@ async fn a_person_looks_at_the_parts_of_a_queue_and_at_a_job(pool: PgPool) {
         data: json!({ "to": format!("<{at}>"), "a&b": [1, { "deep": true }] }),
     };
     add(db, "post", &(1..=120).map(new).collect::<Vec<_>>()).await.unwrap();
-    let taken = take(db, "post", &["mail"], None, "ana", Duration::from_secs(60), no_source)
-        .await
-        .unwrap()
-        .unwrap();
+    let taken = take(
+        db,
+        "post",
+        Which { names: &["mail"], ..Which::default() },
+        "ana",
+        Duration::from_secs(60),
+        no_source,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let token = taken.lock_token.unwrap();
 
     let waiting = Look { state: Some(State::Waiting), ..Look::default() };

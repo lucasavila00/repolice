@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, rule, package, file, code, sentence, fact, state, why, level AS \"level: Level\" FROM reports\n               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND state IN ('initial', 'right')\n               ORDER BY id",
+  "query": "SELECT commit, rule, package, rule_hash, package_hash, changed_at, suspected_by, hinted_by, is_full, is_new\n           FROM checks WHERE repository = $1 ORDER BY rule, package",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Int8",
+        "name": "commit",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "id"
+            "table": "checks",
+            "name": "commit"
           }
         }
       },
@@ -20,7 +20,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "reports",
+            "table": "checks",
             "name": "rule"
           }
         }
@@ -31,94 +31,92 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "reports",
+            "table": "checks",
             "name": "package"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "file",
+        "name": "rule_hash",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "file"
+            "table": "checks",
+            "name": "rule_hash"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "code",
+        "name": "package_hash",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "code"
+            "table": "checks",
+            "name": "package_hash"
           }
         }
       },
       {
         "ordinal": 5,
-        "name": "sentence",
-        "type_info": "Text",
+        "name": "changed_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "sentence"
+            "table": "checks",
+            "name": "changed_at"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "fact",
+        "name": "suspected_by",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "fact"
+            "table": "checks",
+            "name": "suspected_by"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "state",
-        "type_info": "Text",
+        "name": "hinted_by",
+        "type_info": "TextArray",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "state"
+            "table": "checks",
+            "name": "hinted_by"
           }
         }
       },
       {
         "ordinal": 8,
-        "name": "why",
-        "type_info": "Text",
+        "name": "is_full",
+        "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "why"
+            "table": "checks",
+            "name": "is_full"
           }
         }
       },
       {
         "ordinal": 9,
-        "name": "level: Level",
-        "type_info": "Text",
+        "name": "is_new",
+        "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "reports",
-            "name": "level"
+            "table": "checks",
+            "name": "is_new"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "TextArray",
-        "TextArray"
+        "Text"
       ]
     },
     "nullable": [
@@ -128,11 +126,11 @@
       false,
       false,
       false,
-      false,
-      false,
       true,
-      true
+      false,
+      false,
+      false
     ]
   },
-  "hash": "bd7db0aa74da77cb176f04ae31940cc1d162720b2b82e96712a70ec23699a80a"
+  "hash": "a8640ae2052bb81789a6159dac750773b5c7f4c9038293ed70edd37e1e106961"
 }

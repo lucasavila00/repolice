@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reports SET needs_review = true\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right') AND (id = ANY($4)) = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8Array",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa00420176877b0e3923a58a683109091883c6ba3ce8b78556252f5977ed3bd0"
+}

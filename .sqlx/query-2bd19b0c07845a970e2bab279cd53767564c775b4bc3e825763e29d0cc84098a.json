@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT other.rule, other.package, other.rule_hash, other.package_hash\n           FROM checks AS one JOIN checks AS other ON other.repository = one.repository AND other.batch = one.batch\n           WHERE one.repository = $1 AND one.rule = $2 AND one.package = $3\n             AND (other.rule, other.package) <> (one.rule, one.package)\n           ORDER BY other.package, other.rule",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "rule"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "package",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "package"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "rule_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "rule_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "package_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "package_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2bd19b0c07845a970e2bab279cd53767564c775b4bc3e825763e29d0cc84098a"
+}

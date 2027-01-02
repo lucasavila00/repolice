@@ -15,6 +15,10 @@
 //!
 //! `models.rs` says which model can do which one.
 //!
+//! **A batch** is only a way to take tasks. `repolice.json` names checks that belong together, and the table has the batch of each one.
+//! `take` gives the next task, and with it the tasks of the same kind that wait in its batch. Each one is a job of its own, with its own
+//! answer. The queue knows nothing of a batch.
+//!
 //! A look is about what changed in the package after the last look of the same model at other code, with the same text of the rule.
 //! With no such look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
 //!
@@ -32,12 +36,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use job_queue::view::{Filter, State, jobs};
-use job_queue::{Job, NewJob};
+use job_queue::{Job, NewJob, Which};
 use repolice_core::{Check, Checks, Push};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::answer::Failure;
@@ -67,6 +70,8 @@ pub const KINDS: [Kind; 4] = [Kind::Hint, Kind::Suspect, Kind::Review, Kind::Dec
 
 /// The jobs that are a look at a check.
 const LOOKS: [&str; 2] = [Kind::Hint.name(), Kind::Suspect.name()];
+const EVERY: [&str; 4] =
+    [Kind::Hint.name(), Kind::Suspect.name(), Kind::Review.name(), Kind::Decide.name()];
 
 impl Kind {
     fn of(name: &str) -> Result<Self, Failure> {
@@ -99,9 +104,6 @@ pub struct Place {
     pub code: String,
     /// The sentence of the rule.
     pub rule: String,
-    /// Only of a task with more than one rule, and necessary there: the name of the rule.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rule_name: Option<String>,
     /// What another agent can check to see that the code breaks the rule.
     pub fact: String,
 }
@@ -259,12 +261,24 @@ pub struct Task {
     /// Of a look: the commit of the last look of this model, when this one is only about what changed after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// The folder of the tasks that the AI took together, when it took more than one. `take` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
 }
 
 impl Task {
     /// A first review of these reports.
     fn review(commit: String, check: Check, reports: Vec<i64>) -> Self {
-        Self { commit, check, reports, before: vec![], reviewed_by: None, model: None, base: None }
+        Self {
+            commit,
+            check,
+            reports,
+            before: vec![],
+            reviewed_by: None,
+            model: None,
+            base: None,
+            batch: None,
+        }
     }
 
     fn of(job: &Job) -> Result<Self, Failure> {
@@ -344,15 +358,12 @@ async fn now(db: &mut PgConnection, repository: &str, old: &Check) -> Result<Opt
 /// The checks of a repository.
 async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failure> {
     let rows = sqlx::query!(
-        r#"SELECT commit, rule, package, rule_hash, package_hash, rules AS "rules: Json<Vec<String>>",
-               packages AS "packages: Json<Vec<String>>", changed_at, suspected_by, hinted_by, is_full, is_new
-           FROM checks WHERE repository = $1 ORDER BY rule, package"#,
+        "SELECT commit, rule, package, rule_hash, package_hash, changed_at, suspected_by, hinted_by, is_full, is_new
+           FROM checks WHERE repository = $1 ORDER BY rule, package",
         repository,
     )
     .fetch_all(db)
     .await?;
-    // A list with one is no batch.
-    let batch = |list: Vec<String>| if list.len() > 1 { list } else { vec![] };
     let rows = rows.into_iter().map(|row| Row {
         commit: row.commit,
         check: Check {
@@ -360,8 +371,6 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
             package: row.package,
             rule_hash: row.rule_hash,
             package_hash: row.package_hash,
-            rules: batch(row.rules.0),
-            packages: batch(row.packages.0),
         },
         changed_at: row.changed_at,
         suspected_by: row.suspected_by,
@@ -397,12 +406,21 @@ pub struct Taken {
 /// Saves the checks of a commit, which are all those of the repository: the number of those that need a new look. They are new, or a
 /// hash changed, or the package is quiet and only its changes had a look. It is quiet when it did not change for `full_after_hours`.
 ///
+/// A check has two hashes of its package: with the tests and without them. `skip_test_changes` says which one this push compares. With
+/// no new look, the two stay as they are: so a later push that compares the other one still sees a change of only tests.
+///
 /// The checks of a rule or a package that is not there now go away. So do all their tasks, also those that an AI has, and their open
 /// reports close: no task can look at them again.
 pub async fn push(
     database: &PgPool,
     repository: &str,
-    Push { full_after_hours, checks: Checks { commit, checks } }: &Push,
+    Push {
+        full_after_hours,
+        skip_test_changes,
+        product_hashes,
+        batching,
+        checks: Checks { commit, checks },
+    }: &Push,
 ) -> Result<u64, Failure> {
     // A repository with no rule or no package is a mistake, and no reason to close all its reports.
     if checks.is_empty() {
@@ -410,24 +428,32 @@ pub async fn push(
     }
     let texts = |of: fn(&Check) -> &String| checks.iter().map(of).cloned().collect::<Vec<_>>();
     let (rules, packages) = (texts(|check| &check.rule), texts(|check| &check.package));
+    let products: Vec<_> = packages
+        .iter()
+        .map(|package| product_hashes.get(package).cloned().unwrap_or_default())
+        .collect();
+    let batches: Vec<_> =
+        checks.iter().map(|check| batching.of(&check.rule, &check.package)).collect();
     let mut change = database.begin().await?;
     hold(&mut change, repository).await?;
     let changed = sqlx::query!(
-        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash, rules, packages)
-           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[], $7::JSONB[], $8::JSONB[])
+        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash, batch, product_hash)
+           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[], $7::TEXT[], $8::TEXT[])
            ON CONFLICT (repository, rule, package) DO UPDATE SET rule_hash = excluded.rule_hash, package_hash = excluded.package_hash,
-               rules = excluded.rules, packages = excluded.packages,
+               product_hash = excluded.product_hash,
                changed_at = now(), suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT
-             WHERE (old.rule_hash, old.package_hash, old.rules, old.packages)
-                 <> (excluded.rule_hash, excluded.package_hash, excluded.rules, excluded.packages)",
+             WHERE old.rule_hash <> excluded.rule_hash
+               OR CASE WHEN $9 AND old.product_hash <> '' THEN old.product_hash <> excluded.product_hash
+                       ELSE old.package_hash <> excluded.package_hash END",
         repository,
         commit,
         &rules,
         &packages,
         &texts(|check| &check.rule_hash),
         &texts(|check| &check.package_hash),
-        &checks.iter().map(|check| json!(check.all_rules())).collect::<Vec<_>>(),
-        &checks.iter().map(|check| json!(check.all_packages())).collect::<Vec<_>>(),
+        &batches,
+        &products,
+        skip_test_changes,
     )
     .execute(&mut *change)
     .await?;
@@ -436,6 +462,19 @@ pub async fn push(
         repository,
         &rules,
         &packages,
+    )
+    .execute(&mut *change)
+    .await?;
+    // Another batch needs no new look. And a check of before the second hash, whose package is the same with its tests, gets this hash.
+    sqlx::query!(
+        "UPDATE checks SET batch = sent.batch, product_hash = COALESCE(NULLIF(product_hash, ''), sent.hash)
+           FROM UNNEST($2::TEXT[], $3::TEXT[], $4::TEXT[], $5::TEXT[]) AS sent (rule, package, batch, hash)
+           WHERE repository = $1 AND checks.rule = sent.rule AND checks.package = sent.package",
+        repository,
+        &rules,
+        &packages,
+        &batches,
+        &products,
     )
     .execute(&mut *change)
     .await?;
@@ -453,8 +492,7 @@ pub async fn push(
     .await?;
     let is_gone = |old: &Check| !checks.iter().any(|check| is_same_pair(check, old));
     // Also the tasks that an AI has: its answer would add reports that no task can look at again, or open a closed one.
-    let every = [Kind::Hint, Kind::Suspect, Kind::Review, Kind::Decide].map(Kind::name);
-    let mut tasks = open(&mut change, repository, &every).await?;
+    let mut tasks = open(&mut change, repository, &EVERY).await?;
     tasks.retain(|open| is_gone(&open.task.check));
     let tasks: Vec<_> = tasks.iter().map(|open| open.id).collect();
     job_queue::remove(&mut change, &tasks).await?;
@@ -463,14 +501,14 @@ pub async fn push(
     Ok(changed.rows_affected() + quiet.rows_affected())
 }
 
-/// Closes the open reports whose rule and package are in no check. A batch has the reports of each of its rules and packages.
+/// Closes the open reports whose rule and package are in no check.
 async fn close_gone(db: &mut PgConnection, repository: &str, commit: &str) -> Result<(), Failure> {
     sqlx::query!(
         "UPDATE reports SET state = 'closed', level = NULL, why = $2, reviewed_at = now()
            WHERE repository = $1 AND state IN ('initial', 'right')
              AND NOT EXISTS (
                SELECT FROM checks
-                 WHERE checks.repository = $1 AND checks.rules ? reports.rule AND checks.packages ? reports.package)",
+                 WHERE checks.repository = $1 AND checks.rule = reports.rule AND checks.package = reports.package)",
         repository,
         format!("repolice does not look at this package with this rule at the commit {commit}."),
     )
@@ -561,21 +599,23 @@ pub async fn two_reviews(
 }
 
 /// The next look of this model: a check that waits for its `suspect` look, or for a hint the check with the fewest looks. The checks
-/// that this model failed come last.
+/// that this model failed come last. With `only`: a look at this rule and package, when it is for this model.
 async fn look(
     db: &mut PgConnection,
     repository: &str,
     kind: Kind,
     model: &str,
+    only: Option<&Check>,
 ) -> Result<Option<NewJob>, Failure> {
-    hold(db, repository).await?;
     let running = open(db, repository, &LOOKS).await?;
     let failed = failed(db, repository, model).await?;
     let is_hint = kind == Kind::Hint;
     let mut rows = rows(db, repository).await?;
     rows.retain(|row| {
         let is_for = if is_hint { row.can_hint(model, &running) } else { row.waits(&running) };
-        is_for && row.failures(&failed) < MOST_FAILURES
+        is_for
+            && row.failures(&failed) < MOST_FAILURES
+            && only.is_none_or(|only| is_same_pair(&row.check, only))
     });
     let next = rows.into_iter().min_by_key(|row| {
         // A look that runs counts too. If not, all the agents that ask at the same time look at one check.
@@ -589,57 +629,111 @@ async fn look(
     let base = if is_full || is_new {
         None
     } else {
-        let Check { rule, package, rule_hash, rules, packages, .. } = &check;
-        let mut same =
+        let Check { rule, package, rule_hash, .. } = &check;
+        let same =
             json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
-        // A look at a batch that had not all these rules or packages is no look before this one.
-        for (name, batch) in [("rules", rules), ("packages", packages)] {
-            if !batch.is_empty() {
-                same[name] = json!(batch);
-            }
-        }
         let before = job_queue::completed(db, repository, &LOOKS, &same).await?;
         let before = before.iter().map(Task::of).collect::<Result<Vec<_>, _>>()?;
         // A model that gave a hint at these hashes and then does the `suspect` look reads the same change again, and not an empty one.
         before.into_iter().rfind(|last| last.check != check).map(|last| last.commit)
     };
     let model = Some(model.to_owned());
-    let task =
-        Task { commit, check, reports: vec![], before: vec![], reviewed_by: None, model, base };
+    let task = Task {
+        commit,
+        check,
+        reports: vec![],
+        before: vec![],
+        reviewed_by: None,
+        model,
+        base,
+        batch: None,
+    };
     // The same model can look again at the same hashes, for example after it stopped. So the key has the time.
     Ok(Some(task.job(kind, Utc::now().timestamp_micros())?))
 }
 
-/// Gives the next task of one of `kinds` to `person`, whose AI is `model`: the two come from `models.rs`.
+/// Gives the next task of one of `kinds` to `person`, whose AI is `model`: the two come from `models.rs`. With it come the tasks of
+/// the same kind that wait in its batch. With none, the list is empty.
 pub async fn take(
     database: &PgPool,
     repository: &str,
     kinds: &[Kind],
     model: &str,
     person: &str,
-) -> Result<Option<Taken>, Failure> {
+) -> Result<Vec<Taken>, Failure> {
     let mut change = database.begin().await?;
+    // No push comes between the tasks of a batch, so they all have the same commit.
+    hold(&mut change, repository).await?;
+    let mut taken = vec![];
+    if let Some(first) = take_one(&mut change, repository, kinds, model, person, None).await? {
+        let others = batch(&mut change, repository, &first.task.check).await?;
+        let kind = [first.kind];
+        taken.push(first);
+        for check in &others {
+            let only = Some(check);
+            taken.extend(take_one(&mut change, repository, &kind, model, person, only).await?);
+        }
+    }
+    let batch = match &taken[..] {
+        [first, _, ..] => Some(folder(&first.ticket)),
+        _ => None,
+    };
+    for Taken { ticket, task, .. } in &mut taken {
+        task.batch.clone_from(&batch);
+        job_queue::set_data(&mut change, ticket, &serde_json::to_value(task)?).await?;
+    }
+    // Also with no task: it ended the tasks whose lock ended.
+    change.commit().await?;
+    Ok(taken)
+}
+
+/// The other checks of the batch of a check. It has only their names, and no hash.
+async fn batch(
+    db: &mut PgConnection,
+    repository: &str,
+    Check { rule, package, .. }: &Check,
+) -> Result<Vec<Check>, Failure> {
+    let others = sqlx::query_as!(
+        Check,
+        "SELECT other.rule, other.package, other.rule_hash, other.package_hash
+           FROM checks AS one JOIN checks AS other ON other.repository = one.repository AND other.batch = one.batch
+           WHERE one.repository = $1 AND one.rule = $2 AND one.package = $3
+             AND (other.rule, other.package) <> (one.rule, one.package)
+           ORDER BY other.package, other.rule",
+        repository,
+        rule,
+        package,
+    );
+    Ok(others.fetch_all(db).await?)
+}
+
+/// The next task. With `only`: one that is about this rule and package.
+async fn take_one(
+    db: &mut PgConnection,
+    repository: &str,
+    kinds: &[Kind],
+    model: &str,
+    person: &str,
+    only: Option<&Check>,
+) -> Result<Option<Taken>, Failure> {
     let names: Vec<_> = kinds.iter().map(|kind| kind.name()).collect();
     let source = async |db: &mut PgConnection| match kinds.iter().find(|kind| kind.is_look()) {
-        Some(kind) => look(db, repository, *kind, model).await,
+        Some(kind) => look(db, repository, *kind, model, only).await,
         None => Ok(None),
     };
+    let has = only.map(|Check { rule, package, .. }| json!({ "rule": rule, "package": package }));
     // The same model makes the same mistake again, so it does not do the second review of its own one.
-    let not = json!({ "reviewed_by": model });
-    let job = job_queue::take(&mut change, repository, &names, Some(&not), person, LOCK, source);
-    let job = job.await?;
-    let Some(job) = job else {
-        // `take` ended the tasks whose lock ended.
-        change.commit().await?;
-        return Ok(None);
-    };
+    let has_not = json!({ "reviewed_by": model });
+    let which = Which { names: &names, has: has.as_ref(), has_not: Some(&has_not) };
+    let job = job_queue::take(db, repository, which, person, LOCK, source).await?;
+    let Some(job) = job else { return Ok(None) };
     let mut task = Task::of(&job)?;
     let ticket = job.lock_token.ok_or("a job that was taken has no token")?;
     let kind = Kind::of(&job.name)?;
     task.model = Some(model.to_owned());
     // The code can change while a review waits.
     if !kind.is_look()
-        && let Some(row) = now(&mut change, repository, &task.check).await?
+        && let Some(row) = now(db, repository, &task.check).await?
     {
         (task.commit, task.check) = (row.commit, row.check);
     }
@@ -647,13 +741,13 @@ pub async fn take(
         sqlx::query_as!(
             Report,
             r#"SELECT id, rule, package, file, code, sentence, fact, state, why, level AS "level: Level" FROM reports
-               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND state IN ('initial', 'right')
+               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')
                ORDER BY id"#,
             repository,
-            task.check.all_rules(),
-            task.check.all_packages(),
+            task.check.rule,
+            task.check.package,
         )
-        .fetch_all(&mut *change)
+        .fetch_all(&mut *db)
         .await?
     } else {
         sqlx::query_as!(
@@ -662,13 +756,17 @@ pub async fn take(
                WHERE id = ANY($1) ORDER BY array_position($1, id)"#,
             &task.reports,
         )
-        .fetch_all(&mut *change)
+        .fetch_all(&mut *db)
         .await?
     };
     task.reports = reports.iter().map(|report| report.id).collect();
-    job_queue::set_data(&mut change, &ticket, &serde_json::to_value(&task)?).await?;
-    change.commit().await?;
     Ok(Some(Taken { id: job.id, kind, ticket, task, reports }))
+}
+
+/// The name of the folder of a task, which the AI has on its computer. Another AI that gets the same task later has another ticket, and
+/// so another folder.
+pub fn folder(ticket: &str) -> String {
+    ticket.chars().take(12).collect()
 }
 
 /// If a person stopped the tasks of the repository.
@@ -682,6 +780,15 @@ pub struct Ended {
     pub said: &'static str,
     /// What the AI did and what is left for it, in one line for the AI that started it.
     pub line: String,
+    pub still: Still,
+}
+
+/// What an AI still has after the end of a task.
+pub struct Still {
+    /// The name of the folder of the task, and of those that the AI took with it.
+    pub folder: String,
+    /// How many of these tasks have no end.
+    pub tasks: usize,
 }
 
 /// What is left to do in a queue, for an AI of one model.
@@ -772,7 +879,7 @@ pub async fn done(
     let s = if count == 1 { "" } else { "s" };
     let Check { rule, package, .. } = &task.check;
     let this = format!("Done: {did} {count} {thing}{s} in {package} (rule {rule}).");
-    let model = task.model.clone().unwrap_or_default();
+    let (model, batch) = (task.model.clone().unwrap_or_default(), task.batch.clone());
     let said = match answer {
         Answer::Found(found) => {
             if looked(&mut change, &job, &task, found).await? {
@@ -790,9 +897,24 @@ pub async fn done(
         }
     };
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
+    let still = still(&mut change, &job.queue, ticket, batch).await?;
     let line = format!("{this} {}", left(&mut change, &job.queue, &model).await?.ready(kind));
     change.commit().await?;
-    Ok(Ok(Ended { said, line }))
+    Ok(Ok(Ended { said, line, still }))
+}
+
+/// What an AI still has after the end of the task of `ticket`.
+async fn still(
+    db: &mut PgConnection,
+    repository: &str,
+    ticket: &str,
+    batch: Option<String>,
+) -> Result<Still, Failure> {
+    let Some(batch) = batch else { return Ok(Still { folder: folder(ticket), tasks: 0 }) };
+    let jobs = job_queue::open(db, repository, &EVERY).await?;
+    // A task that came back keeps the old batch in its data, but no AI has it.
+    let has = |job: &&Job| job.lock_token.is_some() && job.data["batch"] == *batch;
+    Ok(Still { tasks: jobs.iter().filter(has).count(), folder: batch })
 }
 
 /// Saves the places of a look as reports, and adds a review when it is time. `false`: the look does not count, because it is not
@@ -818,10 +940,10 @@ async fn looked(
             if is_change { touched.clone().unwrap_or_default() } else { [&*found, &*new].concat() };
         sqlx::query!(
             "UPDATE reports SET needs_review = true
-               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND state IN ('initial', 'right') AND (id = ANY($4)) = $5",
+               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right') AND (id = ANY($4)) = $5",
             repository,
-            task.check.all_rules(),
-            task.check.all_packages(),
+            task.check.rule,
+            task.check.package,
             &seen,
             is_change,
         )
@@ -872,11 +994,11 @@ async fn looked(
     let mut reports = if moves {
         sqlx::query_scalar!(
             "SELECT id FROM reports
-               WHERE repository = $1 AND rule = ANY($2) AND package = ANY($3) AND (state = 'initial' OR needs_review)
+               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state = 'initial' OR needs_review)
                ORDER BY id",
             repository,
-            task.check.all_rules(),
-            task.check.all_packages(),
+            task.check.rule,
+            task.check.package,
         )
         .fetch_all(&mut *db)
         .await?
@@ -905,46 +1027,16 @@ async fn add_after(
     Ok(())
 }
 
-/// The rule, the package and the file of a place. Of a batch, the AI says which rule, and writes the path from the root.
-fn where_is<'a>(
-    check: &'a Check,
-    Place { file, rule_name, .. }: &'a Place,
-) -> Result<(&'a str, &'a str, &'a str), String> {
-    let rule = match (&check.rules[..], rule_name) {
-        ([], _) => &check.rule,
-        (rules, Some(name)) if rules.contains(name) => name,
-        (rules, _) => {
-            return Err(format!(
-                "Your task has more than one rule, so each place needs `rule_name`: one of {}.",
-                rules.join(", ")
-            ));
-        }
-    };
-    if check.packages.is_empty() {
-        return Ok((rule, &check.package, file));
-    }
-    let within =
-        |package: &'a String| Some((package, file.strip_prefix(&**package)?.strip_prefix('/')?));
-    let (package, file) = check.packages.iter().find_map(within).ok_or_else(|| {
-        format!(
-            "`{file}` is in no package of your task. Write the path from the root of the repository, such as `{}/src/lib.rs`.",
-            check.packages[0]
-        )
-    })?;
-    Ok((rule, package, file))
-}
-
 /// Saves the places that are no report yet: the ids of the reports that were there, and those of the new ones.
 async fn save(
     db: &mut PgConnection,
     repository: &str,
-    check: &Check,
+    Check { rule, package, .. }: &Check,
     places: &[Place],
 ) -> Result<(Vec<i64>, Vec<i64>), Failure> {
     let (mut found, mut new) = (vec![], vec![]);
     for place in places {
-        let Place { code, rule: sentence, fact, .. } = place;
-        let (rule, package, file) = where_is(check, place)?;
+        let Place { file, code, rule: sentence, fact } = place;
         // The same line and the same sentence are the same report. White space does not count.
         let old = sqlx::query_scalar!(
             r"SELECT id FROM reports
@@ -1004,7 +1096,7 @@ async fn reviewed(
     let kind = Kind::of(&job.name)?;
     if kind == Kind::Review && task.before.is_empty() {
         let (before, reviewed_by) = (vec![outcomes.to_vec()], task.model.clone());
-        let second = Task { before, reviewed_by, model: None, ..task };
+        let second = Task { before, reviewed_by, model: None, batch: None, ..task };
         add_after(db, job, Kind::Review, &second).await?;
         return Ok(true);
     }
@@ -1033,8 +1125,14 @@ async fn reviewed(
         add_after(db, job, Kind::Review, &Task::review(commit, check, again)).await?;
     }
     if !reports.is_empty() {
-        let decide =
-            Task { reports, before: vec![one, two], reviewed_by: None, model: None, ..task };
+        let decide = Task {
+            reports,
+            before: vec![one, two],
+            reviewed_by: None,
+            model: None,
+            batch: None,
+            ..task
+        };
         add_after(db, job, Kind::Decide, &decide).await?;
     }
     Ok(true)
@@ -1074,7 +1172,7 @@ pub async fn is_known(
 ) -> Result<bool, Failure> {
     let is_known = sqlx::query_scalar!(
         r#"SELECT EXISTS (
-             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR packages ? $2)) AS "is_known!""#,
+             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR package = $2)) AS "is_known!""#,
         repository,
         package,
     );
@@ -1113,9 +1211,15 @@ pub async fn fail(
     database: &PgPool,
     ticket: &str,
     why: &str,
-) -> Result<Result<(), String>, Failure> {
-    let is_open = job_queue::fail(&mut *database.acquire().await?, ticket, why).await?;
-    Ok(if is_open { Ok(()) } else { Err(NO_TICKET.to_owned()) })
+) -> Result<Result<Still, String>, Failure> {
+    let mut change = database.begin().await?;
+    let Some(job) = job_queue::locked(&mut change, ticket).await? else {
+        return Ok(Err(NO_TICKET.to_owned()));
+    };
+    job_queue::fail(&mut change, ticket, why).await?;
+    let still = still(&mut change, &job.queue, ticket, Task::of(&job)?.batch).await?;
+    change.commit().await?;
+    Ok(Ok(still))
 }
 
 /// Frees the task `number` of a cancelled agent. `false`: no AI has it now.
@@ -1151,10 +1255,9 @@ fn check(kind: Kind, task: &Task, answer: &Answer) -> Result<(), String> {
                     "`touched` has {number}, and no report of `Open reports` in your task has this number."
                 ));
             }
-            places.iter().try_for_each(|place| {
-                filled(&[&place.file, &place.code, &place.rule, &place.fact])
-            })?;
-            places.iter().try_for_each(|place| where_is(&task.check, place).map(|_| ()))
+            places
+                .iter()
+                .try_for_each(|place| filled(&[&place.file, &place.code, &place.rule, &place.fact]))
         }
         (true, Answer::Outcomes(_)) => Err("A suspect or a hint task needs `found`.".to_owned()),
         (false, Answer::Outcomes(outcomes)) => {

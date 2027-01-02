@@ -14,11 +14,15 @@ fn job(name: &str, key: &str, priority: i32) -> NewJob {
     NewJob { name, key: key.into(), group, priority, most_attempts: 3, data }
 }
 
+fn named<'a>(names: &'a [&'a str]) -> Which<'a> {
+    Which { names, ..Which::default() }
+}
+
 /// The data of the next job, and its token.
 async fn next(db: &PgPool, name: Option<&str>, lock: Duration) -> Option<(String, String)> {
     let names = name.map_or(vec!["mail", "call"], |name| vec![name]);
     let db = &mut db.acquire().await.unwrap();
-    let job = take(db, "q", &names, None, "ana", lock, no_source).await.unwrap()?;
+    let job = take(db, "q", named(&names), "ana", lock, no_source).await.unwrap()?;
     Some((job.data["of"].as_str().unwrap().to_owned(), job.lock_token.unwrap()))
 }
 
@@ -35,7 +39,7 @@ async fn a_job_is_added_one_time_and_ends_one_time(pool: PgPool) {
     let new = [job("mail", "a", 0), job("mail", "b", 0), job("mail", "b", 0), job("call", "c", 1)];
     assert_eq!(add(db, "q", &new).await.unwrap(), 3);
     assert_eq!(add(db, "q", &new).await.unwrap(), 0);
-    assert!(take(db, "other", &["mail"], None, "ana", HOUR, no_source).await.unwrap().is_none());
+    assert!(take(db, "other", named(&["mail"]), "ana", HOUR, no_source).await.unwrap().is_none());
 
     assert_eq!(next(&pool, Some("mail"), HOUR).await.unwrap().0, "a");
     let (of, token) = next(&pool, None, HOUR).await.unwrap();
@@ -160,10 +164,25 @@ async fn a_worker_can_leave_a_job_for_another_one(pool: PgPool) {
     let db = &mut pool.acquire().await.unwrap();
     add(db, "q", &[job("mail", "a", 1), job("mail", "b", 0)]).await.unwrap();
     let (a, b) = (json!({ "of": "a" }), json!({ "of": "b" }));
-    let job = take(db, "q", &["mail"], Some(&a), "ana", HOUR, no_source).await.unwrap().unwrap();
+    let job =
+        take(db, "q", Which { has_not: Some(&a), ..named(&["mail"]) }, "ana", HOUR, no_source)
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(job.data["of"], "b");
-    assert!(take(db, "q", &["mail"], Some(&a), "ana", HOUR, no_source).await.unwrap().is_none());
-    let job = take(db, "q", &["mail"], Some(&b), "ben", HOUR, no_source).await.unwrap().unwrap();
+    assert!(
+        take(db, "q", Which { has_not: Some(&a), ..named(&["mail"]) }, "ana", HOUR, no_source)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let only_b = Which { has: Some(&b), ..named(&["mail"]) };
+    assert!(take(db, "q", only_b, "ben", HOUR, no_source).await.unwrap().is_none());
+    let job =
+        take(db, "q", Which { has_not: Some(&b), ..named(&["mail"]) }, "ben", HOUR, no_source)
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(job.data["of"], "a");
 }
 
@@ -175,7 +194,7 @@ async fn ask(pool: &PgPool, key: &str, lock: Duration) -> (Option<String>, bool)
         Ok::<_, sqlx::Error>(Some(NewJob { most_attempts: 1, ..job("search", key, 0) }))
     };
     let db = &mut pool.acquire().await.unwrap();
-    let job = take(db, "q", &["mail", "search"], None, "ana", lock, source).await.unwrap();
+    let job = take(db, "q", named(&["mail", "search"]), "ana", lock, source).await.unwrap();
     (job.map(|job| job.data["of"].as_str().unwrap().to_owned()), is_asked)
 }
 
@@ -280,7 +299,7 @@ async fn a_queue_can_stop_and_its_worker_can_end_its_job(pool: PgPool) {
     assert!(complete(db, &token, &json!(1)).await.unwrap());
     add(db, "q", &[job("mail", "e", 0)]).await.unwrap();
     assert!(next(&pool, None, HOUR).await.is_none());
-    assert!(take(db, "other", &["mail"], None, "ana", HOUR, no_source).await.unwrap().is_some());
+    assert!(take(db, "other", named(&["mail"]), "ana", HOUR, no_source).await.unwrap().is_some());
 
     // The pause of the group stays.
     resume_queue(db, "q").await.unwrap();
