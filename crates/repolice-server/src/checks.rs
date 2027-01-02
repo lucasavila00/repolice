@@ -18,7 +18,7 @@
 //! A look is about what changed in the package after the last look of the same model at other code, with the same text of the rule.
 //! With no such look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
 //!
-//! A push and a look stop no review. `take` gives a `review` or a `decide` task with the commit and the hashes that its check has then,
+//! A look stops no review, and a push only those of a rule or a package that is gone. `take` gives a `review` or a `decide` task with the commit and the hashes that its check has then,
 //! and the answers before it stay. A task that an AI has during a push keeps its commit, and its answer counts.
 //!
 //! The server reads no code. Who pushes finds what changed, and the answer is checked only for its form.
