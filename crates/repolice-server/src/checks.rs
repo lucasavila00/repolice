@@ -8,7 +8,7 @@
 //!
 //! | Job | What makes it | What its end does |
 //! | --- | --- | --- |
-//! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports, and the open reports that are in no `review` or `decide` job become a `review` job |
+//! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports. These and the checked reports that need a review again become a `review` job, without those that are in an open `review` or `decide` job |
 //! | `hint`: one more look | `take`, for each model that asks and did not look | Its places become initial reports, which wait for the review after the `suspect` look. After that look, the new places have a review of their own |
 //! | `review` | The end of a look | The first one adds a second one, for another model, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
 //! | `decide` | The end of a second review | Each report is right, wrong or closed |
@@ -17,6 +17,9 @@
 //!
 //! A look is about what changed in the package after the last look of the same model at other code, with the same text of the rule.
 //! With no such look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
+//!
+//! **A checked report needs a review again** when a `suspect` look says that it can be different now: a look at the full package did not
+//! find it, or a look at a change names it in `touched`. A look never closes it: only the review does.
 //!
 //! A look stops no review, and a push only those of a rule or a package that is gone. `take` gives a `review` or a `decide` task with the commit and the hashes that its check has then,
 //! and the answers before it stay. A task that an AI has during a push keeps its commit, and its answer counts.
@@ -49,6 +52,7 @@ const QUIET_HOURS: i32 = 3;
 const SAVED: &str = "Saved.";
 const OLD_LOOK: &str = "Saved. But the rule or the package changed while you did the task, or its full check is due now. So your places are saved, and the new code still needs a look.";
 const OLD_REVIEW: &str = "Saved. But a newer review has the same reports and reads newer code, so only its verdicts count.";
+const NO_TOUCHED: &str = "Your task is about a change, so `found` needs `touched`: the numbers of the reports of `Open reports` that the change touches. With none, it is [].";
 const NO_TICKET: &str = "No open task has this ticket: it has an end, or you gave it back, or its two hours ended. Call take for the next one.";
 
 #[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Debug)]
@@ -110,6 +114,9 @@ pub struct Found {
     pub opinion: String,
     /// Each place that can break the rule. It can be empty.
     pub places: Vec<Place>,
+    /// Only of a task with `Open reports`, and necessary there: the numbers of those that the change touches. It can be empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touched: Option<Vec<i64>>,
 }
 
 /// What a review says of a report.
@@ -127,7 +134,7 @@ pub enum Outcome {
 /// A report, as a review and a reader of the checked reports see it.
 #[derive(Debug, Serialize)]
 pub struct Report {
-    /// Its number. The AI of a task does not need it.
+    /// Its number. Only the AI of a look at a change needs it.
     #[serde(skip)]
     pub id: i64,
     pub rule: String,
@@ -160,7 +167,7 @@ pub struct Task {
     pub commit: String,
     #[serde(flatten)]
     pub check: Check,
-    /// The ids of the reports of a review, in the order of its answer.
+    /// The ids of the reports of a review, in the order of its answer. Of a look at a change: those of the open reports that it shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports: Vec<i64>,
     /// Of a second review and of a decide task: what each review before it says, in the order of the reports.
@@ -178,6 +185,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// A first review of these reports.
+    fn review(commit: String, check: Check, reports: Vec<i64>) -> Self {
+        Self { commit, check, reports, before: vec![], reviewed_by: None, model: None, base: None }
+    }
+
     fn of(job: &Job) -> Result<Self, Failure> {
         Ok(serde_json::from_value(job.data.clone())?)
     }
@@ -499,7 +511,6 @@ pub async fn take(
     {
         (task.commit, task.check) = (row.commit, row.check);
     }
-    job_queue::set_data(&mut change, &ticket, &serde_json::to_value(&task)?).await?;
     let reports = if task.base.is_some() {
         sqlx::query_as!(
             Report,
@@ -522,6 +533,8 @@ pub async fn take(
         .fetch_all(&mut *change)
         .await?
     };
+    task.reports = reports.iter().map(|report| report.id).collect();
+    job_queue::set_data(&mut change, &ticket, &serde_json::to_value(&task)?).await?;
     change.commit().await?;
     Ok(Some(Taken { id: job.id, kind, ticket, task, reports }))
 }
@@ -604,7 +617,7 @@ pub async fn done(
         return Ok(Err(NO_TICKET.to_owned()));
     };
     let task = Task::of(&job)?;
-    if let Err(why) = check(task.reports.len(), answer) {
+    if let Err(why) = check(Kind::of(&job.name)?, &task, answer) {
         return Ok(Err(why));
     }
     let places = match answer {
@@ -615,19 +628,22 @@ pub async fn done(
     let this = format!("DONE task {}: {} {rule} {package}{places}.", job.id, job.name);
     let model = task.model.clone().unwrap_or_default();
     hold(&mut change, &job.queue).await?;
-    let said =
-        match answer {
-            Answer::Found(Found { places, .. }) => {
-                if looked(&mut change, &job, &task, places).await? { SAVED } else { OLD_LOOK }
+    let said = match answer {
+        Answer::Found(found) => {
+            if looked(&mut change, &job, &task, found).await? {
+                SAVED
+            } else {
+                OLD_LOOK
             }
-            Answer::Outcomes(outcomes) => {
-                if reviewed(&mut change, &job, task, outcomes).await? {
-                    SAVED
-                } else {
-                    OLD_REVIEW
-                }
+        }
+        Answer::Outcomes(outcomes) => {
+            if reviewed(&mut change, &job, task, outcomes).await? {
+                SAVED
+            } else {
+                OLD_REVIEW
             }
-        };
+        }
+    };
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
     let line =
         format!("{this} Queue: {}.", left(&mut change, models, &job.queue, &model).await?.line);
@@ -638,21 +654,39 @@ pub async fn done(
 /// Saves the places of a look as reports, and adds a review when it is time. `false`: the look does not count, because it is not
 /// about the code that the check has now, or it is about a change and a full look is due.
 ///
-/// A `suspect` look adds a review of the open reports of the rule and the package, also those of hints: this is how a report closes
-/// after a change of the code or a judgement. After it, only the new places of a look have a review. A report that is in an open
-/// `review` or `decide` task stays there, and is in no second one.
+/// A `suspect` look adds a review of the initial reports of the rule and the package, also those of hints, and of the reports that need
+/// a review again: this is how a report closes after a change of the code or a judgement. After it, only the new places of a look have
+/// a review. A report that is in an open `review` or `decide` task stays there, and is in no second one.
 async fn looked(
     db: &mut PgConnection,
     job: &Job,
     task: &Task,
-    places: &[Place],
+    Found { places, touched, .. }: &Found,
 ) -> Result<bool, Failure> {
     let repository = &*job.queue;
     let Check { rule, package, .. } = &task.check;
+    let is_suspect = Kind::of(&job.name)? == Kind::Suspect;
     let (found, new) = save(db, repository, &task.check, places).await?;
+    // A hint moves nothing. A look that does not count says this too: the next look can be only about what changed after it.
+    if is_suspect {
+        let is_change = task.base.is_some();
+        let seen =
+            if is_change { touched.clone().unwrap_or_default() } else { [&*found, &*new].concat() };
+        sqlx::query!(
+            "UPDATE reports SET needs_review = true
+               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right') AND (id = ANY($4)) = $5",
+            repository,
+            rule,
+            package,
+            &seen,
+            is_change,
+        )
+        .execute(&mut *db)
+        .await?;
+    }
     let Some(row) = now(db, repository, &task.check).await? else { return Ok(false) };
     let counts = row.check == task.check && !(row.is_full && task.base.is_some());
-    let moves = counts && Kind::of(&job.name)? == Kind::Suspect && row.suspected_by.is_none();
+    let moves = counts && is_suspect && row.suspected_by.is_none();
     if counts {
         // The model of a hint goes to the list of hints, and that of the `suspect` look to its own column.
         sqlx::query!(
@@ -672,7 +706,7 @@ async fn looked(
         // A closed report comes back when its line is found again: a correction or a judgement can go away. A wrong one comes back
         // only when the text of the rule is also another one than at its verdict.
         sqlx::query!(
-            "UPDATE reports SET found_again = true
+            "UPDATE reports SET needs_review = true
                WHERE id = ANY($1) AND (state = 'closed' OR (state = 'wrong' AND rule_hash IS DISTINCT FROM $2))",
             &found,
             task.check.rule_hash,
@@ -683,7 +717,7 @@ async fn looked(
     let mut reports = if moves {
         sqlx::query_scalar!(
             "SELECT id FROM reports
-               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state IN ('initial', 'right') OR found_again)
+               WHERE repository = $1 AND rule = $2 AND package = $3 AND (state = 'initial' OR needs_review)
                ORDER BY id",
             repository,
             rule,
@@ -699,17 +733,7 @@ async fn looked(
     let reviews = open_reviews(db, repository).await?;
     reports.retain(|report| !reviews.iter().any(|open| open.task.reports.contains(report)));
     if !reports.is_empty() {
-        let (commit, check) = (row.commit, row.check);
-        let review = Task {
-            commit,
-            check,
-            reports,
-            before: vec![],
-            reviewed_by: None,
-            model: None,
-            base: None,
-        };
-        add_after(db, job, Kind::Review, &review).await?;
+        add_after(db, job, Kind::Review, &Task::review(row.commit, row.check, reports)).await?;
     }
     Ok(counts)
 }
@@ -776,6 +800,9 @@ async fn save(
 /// `decide` task for the other reports. `false`: a newer review has the same reports, so this answer stays only in its job.
 /// This is rare: the two hours of the last attempt ended, so the task was not open, a look put its reports in a new review, and then
 /// the answer came, before a `take` closed the task.
+///
+/// The code can change while an AI has the task. Its answer counts. But a look at the newer code can say that one of its reports needs
+/// a review, and this task did not read that code: so such a report has a new review after it.
 async fn reviewed(
     db: &mut PgConnection,
     job: &Job,
@@ -796,6 +823,8 @@ async fn reviewed(
         return Ok(true);
     }
     let first = if kind == Kind::Review { task.before.first() } else { None };
+    let newer = now(db, &job.queue, &task.check).await?.filter(|row| row.check != task.check);
+    let mut again = vec![];
     let (mut reports, mut one, mut two) = (vec![], vec![], vec![]);
     for (at, (report, outcome)) in task.reports.iter().zip(outcomes).enumerate() {
         match first.and_then(|first| first.get(at)) {
@@ -804,8 +833,17 @@ async fn reviewed(
                 one.push(other.clone());
                 two.push(outcome.clone());
             }
-            _ => review(db, *report, &task.check.rule_hash, outcome).await?,
+            _ => {
+                if review(db, *report, &task.check.rule_hash, outcome, newer.is_some()).await? {
+                    again.push(*report);
+                }
+            }
         }
+    }
+    if let Some(Row { commit, check, .. }) = newer
+        && !again.is_empty()
+    {
+        add_after(db, job, Kind::Review, &Task::review(commit, check, again)).await?;
     }
     if !reports.is_empty() {
         let decide =
@@ -815,28 +853,32 @@ async fn reviewed(
     Ok(true)
 }
 
-/// Saves the verdict on a report. `rule_hash` is the text of the rule that the review read.
+/// Saves the verdict on a report: if the report still needs a review. Only a review of old code leaves this as it was. `rule_hash` is
+/// the text of the rule that the review read.
 async fn review(
     db: &mut PgConnection,
     report: i64,
     rule_hash: &str,
     outcome: &Outcome,
-) -> Result<(), Failure> {
+    is_old: bool,
+) -> Result<bool, Failure> {
     let (state, why) = match outcome {
         Outcome::Right(why) => ("right", why),
         Outcome::Wrong(why) => ("wrong", why),
         Outcome::Closed(why) => ("closed", why),
     };
-    sqlx::query!(
-        "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now(), found_again = false WHERE id = $1",
+    let needs_review = sqlx::query_scalar!(
+        "UPDATE reports SET state = $2, why = $3, rule_hash = $4, reviewed_at = now(), needs_review = needs_review AND $5
+           WHERE id = $1 RETURNING needs_review",
         report,
         state,
         why,
         rule_hash,
+        is_old,
     )
-    .execute(db)
+    .fetch_optional(db)
     .await?;
-    Ok(())
+    Ok(needs_review.unwrap_or_default())
 }
 
 /// If the last push of the repository had this package. With none: if the repository has checks.
@@ -905,22 +947,32 @@ pub async fn release(database: &PgPool, repository: &str, number: i64) -> Result
     Ok(freed.is_some())
 }
 
-/// Checks the form of an answer. `asked` is the number of reports of a review task, and 0 for a look.
-fn check(asked: usize, answer: &Answer) -> Result<(), String> {
+/// Checks the form of an answer. A hint has the same form as a `suspect` task, and nobody reads its `touched`.
+fn check(kind: Kind, task: &Task, answer: &Answer) -> Result<(), String> {
     let filled = |texts: &[&String]| {
         let empty = texts.iter().any(|text| text.trim().is_empty());
         if empty { Err("A text of the answer is empty.".to_owned()) } else { Ok(()) }
     };
-    match (asked, answer) {
-        (0, Answer::Found(Found { summary, opinion, places })) => {
+    match (kind.is_look(), answer) {
+        (true, Answer::Found(Found { summary, opinion, places, touched })) => {
             // An AI that must explain the package and judge it cannot skip reading it.
             filled(&[summary, opinion])?;
+            if task.base.is_some() && touched.is_none() {
+                return Err(NO_TOUCHED.to_owned());
+            }
+            let mut touched = touched.iter().flatten();
+            if let Some(number) = touched.find(|number| !task.reports.contains(number)) {
+                return Err(format!(
+                    "`touched` has {number}, and no report of `Open reports` in your task has this number."
+                ));
+            }
             places
                 .iter()
                 .try_for_each(|place| filled(&[&place.file, &place.code, &place.rule, &place.fact]))
         }
-        (0, Answer::Outcomes(_)) => Err("A suspect or a hint task needs `found`.".to_owned()),
-        (asked, Answer::Outcomes(outcomes)) => {
+        (true, Answer::Outcomes(_)) => Err("A suspect or a hint task needs `found`.".to_owned()),
+        (false, Answer::Outcomes(outcomes)) => {
+            let asked = task.reports.len();
             if asked != outcomes.len() {
                 let sent = outcomes.len();
                 return Err(format!("The task has {asked} reports, and you sent {sent} outcomes."));
@@ -929,6 +981,6 @@ fn check(asked: usize, answer: &Answer) -> Result<(), String> {
                 Outcome::Right(why) | Outcome::Wrong(why) | Outcome::Closed(why) => filled(&[why]),
             })
         }
-        (_, Answer::Found(_)) => Err("A review task needs `outcomes`.".to_owned()),
+        (false, Answer::Found(_)) => Err("A review task needs `outcomes`.".to_owned()),
     }
 }

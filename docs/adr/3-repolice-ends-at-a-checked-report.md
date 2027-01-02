@@ -10,7 +10,7 @@ Date: 2027-01-01. Status: accepted.
 
 **Only a new investigation closes a report.** No person and no agent closes one directly. There are two reasons for a new investigation:
 
-- **The code changed**, for example with a correction. This needs no other text. Each change of a package adds a check, as before. Its review looks at the open reports of this package again, and closes those that are not true now.
+- **The code changed**, for example with a correction. This needs no other text. Each change of a package needs a new look. The look closes nothing. It says which checked reports can be different now: those that the change touches, or those that a look at the full package did not find again. A review looks at these again, and closes those that are not true now.
 - **The repository has a judgement of the report.** This is how to close a report and not correct it. A judgement is a text that says why the code is right as it is. It is in the file `repolice-judgements.md` of the package, so it is a change of the package too. The review reads it, and closes the report when the judgement is good.
 
 **There is one exception: the package or the rule is not in the repository now.** No investigation can look at such a report again, so the next `repolice push` closes it, and its reason says so.

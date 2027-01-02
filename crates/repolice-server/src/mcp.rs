@@ -447,7 +447,7 @@ pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
     text += &format!(include_str!("../prompts/files.md"), commit = commit, folder = folder(ticket));
     if kind.is_look() {
         if let Some(base) = base {
-            let place = |report: &Report| json!({ "file": report.file, "code": report.code, "rule": report.sentence });
+            let place = |report: &Report| json!({ "number": report.id, "file": report.file, "code": report.code, "rule": report.sentence });
             let known =
                 serde_json::to_string_pretty(&reports.iter().map(place).collect::<Vec<_>>())?;
             text += &format!(
