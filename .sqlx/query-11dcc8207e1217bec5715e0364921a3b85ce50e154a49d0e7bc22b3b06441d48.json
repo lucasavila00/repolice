@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT repository, model, tool, ending AS \"ending: Ending\", count(*) AS \"count!\"\n             FROM calls GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "repository"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tool",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "tool"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ending: Ending",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calls",
+            "name": "ending"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "11dcc8207e1217bec5715e0364921a3b85ce50e154a49d0e7bc22b3b06441d48"
+}

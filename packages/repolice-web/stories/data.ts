@@ -1,5 +1,5 @@
 // The example data. The reports are those of a real run on aula, in reports.json.
-import type { Board, Finding, List, Sum, Verdict } from "../src/contract.ts";
+import type { Board, Call, Calls, Finding, List, Sum, Verdict } from "../src/contract.ts";
 import { VERDICTS } from "../src/reports/verdict.tsx";
 import found from "./reports.json";
 
@@ -77,3 +77,118 @@ export const BOARD: Board = {
     finishedAt: null,
   })),
 };
+
+const DEEPSEEK = "deepseek-v4.1-flash-1214";
+const QUEUE = "Queue: suspect 84 wait, 3 run; review 9 wait, 0 run; decide 0 wait, 0 run";
+const CALL = {
+  repository: "lucasavila00/aula",
+  model: DEEPSEEK,
+  person: "ana@example.com",
+  job: null,
+  hasJob: false,
+} as const;
+const TAKE = { repository: "lucasavila00/aula", model: DEEPSEEK } as const;
+
+/** One call of each kind, the newest first. */
+const KINDS: readonly Omit<Call, "id" | "calledAt">[] = [
+  {
+    ...CALL,
+    tool: "take",
+    ending: "invalid",
+    model: null,
+    input: { repository: "lucasavila00/aula", kind: "suspect" },
+    said: "The input is wrong: missing field `model`.",
+  },
+  {
+    ...CALL,
+    tool: "done",
+    ending: "ok",
+    job: 412,
+    hasJob: true,
+    input: { ticket: "not saved", answer: "in the job" },
+    said: `Saved. DONE task 412: suspect the-role-decides crates/aula-cloud-bff, 2 places. ${QUEUE}.`,
+  },
+  {
+    ...CALL,
+    tool: "take",
+    ending: "ok",
+    job: 412,
+    hasJob: true,
+    input: TAKE,
+    said: "Task 412: suspect the-role-decides crates/aula-cloud-bff.",
+  },
+  {
+    ...CALL,
+    tool: "take",
+    ending: "refused",
+    model: "opencode",
+    input: { ...TAKE, model: "opencode" },
+    said: "REFUSED: the model opencode is not registered on this server. You did no task, and this does not say that the queue is empty. Do no task, tell the person, and do not try another name. Your last message is this text.",
+  },
+  {
+    ...CALL,
+    tool: "take",
+    ending: "empty",
+    model: "glm-5.4",
+    input: { ...TAKE, model: "glm-5.4", kind: "decide" },
+    said: `NO decide TASK. There is no work for glm-5.4 now. ${QUEUE}.`,
+  },
+  {
+    ...CALL,
+    tool: "done",
+    ending: "refused",
+    job: 409,
+    hasJob: true,
+    input: { ticket: "not saved", answer: { outcomes: [{ right: "`render` calls it with an empty list." }] } },
+    said: "The task has 2 reports, and you sent 1 outcomes.",
+  },
+  {
+    ...CALL,
+    tool: "release",
+    ending: "ok",
+    job: 398,
+    input: { repository: "lucasavila00/aula", number: 398 },
+    said: "Task 398 is free for another AI. Its old ticket does not work now.",
+  },
+  {
+    ...CALL,
+    tool: "upload",
+    ending: "ok",
+    model: null,
+    person: null,
+    input: { repository: "lucasavila00/aula", commit: "883d7ebc13ee178253092b0c35be8b032ff4027b", checks: 153 },
+    said: "lucasavila00/aula: 12 of 153 checks need a new look.",
+  },
+  {
+    ...CALL,
+    tool: "push",
+    ending: "ok",
+    model: null,
+    input: { repository: "lucasavila00/aula" },
+    said: "It gave the command, whose URL works for five minutes.",
+  },
+  {
+    ...CALL,
+    tool: "fail",
+    ending: "error",
+    repository: null,
+    model: null,
+    input: { ticket: "not saved", why: "The checkout has no access to the repository." },
+    said: "repolice failed: its log has the error",
+  },
+];
+
+/** The calls of `count` minutes. */
+export function calls(count: number): Calls {
+  const all = Array.from({ length: count }, (_, index) => ({ index, kind: KINDS[index % KINDS.length] })).flatMap(
+    ({ index, kind }) => (kind == null ? [] : [{ ...kind, id: 9000 - index, calledAt: ago(index * 7) }]),
+  );
+  const ended = KINDS.map(({ repository, model, tool, ending }, kind) => ({
+    repository,
+    model,
+    tool,
+    ending,
+    count: all.filter((_, index) => index % KINDS.length === kind).length,
+  })).filter((sum) => sum.count > 0);
+  return { now: ago(0), sums: ended, rows: all.slice(0, 50), page: 1, pageSize: 50 };
+}

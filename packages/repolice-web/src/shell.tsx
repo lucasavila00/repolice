@@ -10,7 +10,7 @@ import type { AppInertia } from "./capabilities.ts";
 const LINK =
   "rounded-md px-2 py-1.5 font-medium text-kumo-subtle no-underline hover:bg-kumo-tint aria-[current]:bg-kumo-tint aria-[current]:text-kumo-default";
 
-const PARTS = ["Overview", "Reports", "Queue", "Connect"] as const;
+const PARTS = ["Overview", "Reports", "Queue", "Activity", "Connect"] as const;
 
 /** A part of the menu. */
 export type MenuPart = (typeof PARTS)[number];
@@ -20,6 +20,7 @@ const PAGES = {
   Overview: (repository: string) => ({ to: "/overview", search: { repository } }) as const,
   Reports: (repository: string) => ({ to: "/reports", search: { repository } }) as const,
   Queue: (repository: string) => ({ to: "/queue", search: { queue: repository } }) as const,
+  Activity: (repository: string) => ({ to: "/activity", search: { repository } }) as const,
   Connect: (repository: string) => ({ to: "/connect", search: { repository } }) as const,
 };
 
@@ -65,27 +66,28 @@ export function Shell({
             />
           )}
           <nav className="flex flex-1 gap-1 whitespace-nowrap upto640:-mx-2 upto640:order-last upto640:basis-full">
-            {repository == null ? (
-              <InertiaLink
-                capabilities={capabilities}
-                to="/connect"
-                aria-current={part === "Connect" ? "page" : undefined}
-                className={LINK}
-              >
-                Connect
-              </InertiaLink>
-            ) : (
-              PARTS.map((name) => (
-                <a
-                  key={name}
-                  {...visitLink(capabilities, PAGES[name](repository))}
-                  aria-current={name === part ? "page" : undefined}
-                  className={LINK}
-                >
-                  {name}
-                </a>
-              ))
-            )}
+            {repository == null
+              ? (["Activity", "Connect"] as const).map((name) => (
+                  <InertiaLink
+                    key={name}
+                    capabilities={capabilities}
+                    to={name === "Activity" ? "/activity" : "/connect"}
+                    aria-current={name === part ? "page" : undefined}
+                    className={LINK}
+                  >
+                    {name}
+                  </InertiaLink>
+                ))
+              : PARTS.map((name) => (
+                  <a
+                    key={name}
+                    {...visitLink(capabilities, PAGES[name](repository))}
+                    aria-current={name === part ? "page" : undefined}
+                    className={LINK}
+                  >
+                    {name}
+                  </a>
+                ))}
           </nav>
           <span className="min-w-0 truncate text-kumo-subtle upto640:flex-1 upto640:text-right">{email}</span>
           <Button variant="ghost" disabled={signOut.pending} onClick={() => void signOut.submit({})}>

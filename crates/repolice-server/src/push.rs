@@ -4,12 +4,15 @@
 use std::sync::Arc;
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use repolice_core::Checks;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
+use crate::activity::{Ending, Started};
 use crate::answer::{Failure, text};
 use crate::checks;
 use crate::config::Config;
@@ -36,16 +39,40 @@ pub fn url(config: &Config, repository: String) -> Result<String, Failure> {
 pub async fn push(
     State(server): State<Arc<Server>>,
     Path(key): Path<String>,
-    Json(sent): Json<Checks>,
+    sent: Result<Json<Checks>, JsonRejection>,
 ) -> Result<Response, Failure> {
     let key: Option<Key> =
         sealed::open_value(&server.config.token_signing_secret, Use::Push, "", &key);
-    let now = now()?;
-    let Some(Key { repository, .. }) = key.filter(|key| key.expires_at > now) else {
-        let old = "This URL does not work. It works for five minutes: get a new one from the MCP tool push.";
+    let old =
+        "This URL does not work. It works for five minutes: get a new one from the MCP tool push.";
+    // Anyone can send a key that this server did not make. Such a request is not in the log of the calls: it could fill the disk.
+    let Some(Key { repository, expires_at }) = key else {
         return Ok(text(StatusCode::FORBIDDEN, old));
     };
-    let need = checks::push(&server.database, &repository, &sent).await?;
-    let all = sent.checks.len();
-    Ok(text(StatusCode::OK, format!("{repository}: {need} of {all} checks need a new look.")))
+    let mut input = Map::from_iter([("repository".to_owned(), Value::from(&*repository))]);
+    if let Ok(Json(sent)) = &sent {
+        input.insert("commit".to_owned(), (&*sent.commit).into());
+        input.insert("checks".to_owned(), sent.checks.len().into());
+    }
+    let call = Started::new(&server.database, "upload", None, &input).await;
+    let (ending, status, said) = if expires_at <= now()? {
+        (Ending::Refused, StatusCode::FORBIDDEN, old.to_owned())
+    } else {
+        match sent {
+            Err(wrong) => (Ending::Invalid, wrong.status(), wrong.body_text()),
+            Ok(Json(sent)) => match checks::push(&server.database, &repository, &sent).await {
+                Ok(need) => {
+                    let all = sent.checks.len();
+                    let said = format!("{repository}: {need} of {all} checks need a new look.");
+                    (Ending::Ok, StatusCode::OK, said)
+                }
+                Err(failure) => {
+                    let (status, said) = failure.told();
+                    (Ending::Error, status, said)
+                }
+            },
+        }
+    };
+    call.ended(&server.database, ending, &said, None).await;
+    Ok(text(status, said))
 }

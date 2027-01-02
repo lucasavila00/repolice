@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use crate::activity::{Ending, Started};
 use crate::answer::Failure;
 use crate::checks::{self, Answer, Ended, Kind, Left, Report, Taken, Task};
 use crate::config::Config;
@@ -43,13 +44,15 @@ const INSTRUCTIONS: &str = "repolice is a linter whose rules are free-form text.
     Before you write or change a rule (repolice/rules/<name>.md), read \
     https://github.com/lucasavila00/repolice/blob/main/docs/writing-rules.md: a naive rule finds nothing.";
 
+const TOOLS: [&str; 6] = ["push", "take", "done", "fail", "release", "reports"];
+
 const INSTALL: &str =
     "cargo install --locked --git https://github.com/lucasavila00/repolice repolice-cli";
 
 /// The MCP server of the install.
 pub fn service(config: &Arc<Config>, database: PgPool) -> Service {
     let app = &config.app_url;
-    let tools = Tools { config: config.clone(), database };
+    let tools = Tools::new(config.clone(), database);
     // `rmcp` lets an origin with no port match each port.
     let port = app.root.port_or_known_default().unwrap_or_default();
     let host = app.root.host_str().unwrap_or_default();
@@ -169,23 +172,18 @@ impl ServerHandler for Tools {
         let person = context.extensions.get::<Parts>().and_then(|parts| parts.extensions.get());
         let person: &Person =
             person.ok_or_else(|| ErrorData::internal_error("the call has no person", None))?;
-        let input = call.arguments.unwrap_or_default();
-        let answer = match &*call.name {
-            "push" => self.push(input),
-            "take" => self.take(input, person).await,
-            "done" => self.done(input).await,
-            "fail" => self.fail(input).await,
-            "release" => self.release(input).await,
-            "reports" => self.reports(input).await,
-            name => return Err(ErrorData::invalid_params(format!("no tool {name}"), None)),
+        let Some(tool) = TOOLS.into_iter().find(|tool| *tool == call.name) else {
+            return Err(ErrorData::invalid_params(format!("no tool {}", call.name), None));
         };
-        let answer = answer.map_err(|failure| {
-            eprintln!("repolice error: the tool {}: {failure}", call.name);
+        let answer = self.call(tool, call.arguments.unwrap_or_default(), person).await;
+        let Said { ending, text, .. } = answer.map_err(|failure| {
+            eprintln!("repolice error: the tool {tool}: {failure}");
             ErrorData::internal_error(failure.says().1, None)
         })?;
-        Ok(match answer {
-            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
-            Err(why) => CallToolResult::error(vec![ContentBlock::text(why)]),
+        let content = vec![ContentBlock::text(text)];
+        Ok(match ending {
+            Ending::Ok | Ending::Empty => CallToolResult::success(content),
+            Ending::Refused | Ending::Invalid | Ending::Error => CallToolResult::error(content),
         }
         .into())
     }
@@ -195,58 +193,120 @@ fn tool<I: JsonSchema + 'static>(name: &'static str, description: &'static str) 
     Tool::new(name, description, Map::new()).with_input_schema::<I>()
 }
 
-fn read<T: DeserializeOwned>(input: Map<String, Value>) -> Result<T, String> {
-    serde_json::from_value(input.into()).map_err(|error| format!("The input is wrong: {error}."))
+fn read<T: DeserializeOwned>(input: Map<String, Value>) -> Result<T, Said> {
+    serde_json::from_value(input.into())
+        .map_err(|error| Said::new(Ending::Invalid, format!("The input is wrong: {error}.")))
 }
 
-/// The text of a tool, or why it refuses the call.
-type Told = Result<Result<String, String>, Failure>;
+/// The answer of a tool.
+pub struct Said {
+    pub ending: Ending,
+    pub text: String,
+    /// What the log of the calls keeps in place of the text, which has a prompt, a secret or words for the AI.
+    line: Option<String>,
+    /// The job that the call made or took.
+    job: Option<i64>,
+}
+
+impl Said {
+    fn new(ending: Ending, text: impl Into<String>) -> Self {
+        Self { ending, text: text.into(), line: None, job: None }
+    }
+
+    /// The text, or why the tool refuses the call.
+    fn of(answer: Result<String, String>) -> Self {
+        match answer {
+            Ok(text) => Self::new(Ending::Ok, text),
+            Err(why) => Self::new(Ending::Refused, why),
+        }
+    }
+}
+
+type Told = Result<Said, Failure>;
 
 impl Tools {
+    pub const fn new(config: Arc<Config>, database: PgPool) -> Self {
+        Self { config, database }
+    }
+
+    /// Calls a tool of `TOOLS`, and writes the call in the log. `reports` only reads, so it is not there.
+    pub async fn call(
+        &self,
+        tool: &'static str,
+        input: Map<String, Value>,
+        person: &Person,
+    ) -> Told {
+        if tool == "reports" {
+            return self.reports(input).await;
+        }
+        let call = Started::new(&self.database, tool, Some(&person.email), &input).await;
+        let answer = match tool {
+            "push" => self.push(input),
+            "take" => self.take(input, person).await,
+            "done" => self.done(input).await,
+            "fail" => self.fail(input).await,
+            "release" => self.release(input).await,
+            _ => Err(format!("no tool {tool}").into()),
+        };
+        match &answer {
+            Ok(said) => {
+                let line = said.line.as_ref().unwrap_or(&said.text);
+                call.ended(&self.database, said.ending, line, said.job).await;
+            }
+            Err(failure) => {
+                call.ended(&self.database, Ending::Error, &failure.says().1, None).await;
+            }
+        }
+        answer
+    }
+
     fn push(&self, input: Map<String, Value>) -> Told {
         let PushInput { repository } = match read(input) {
             Ok(input) => input,
-            Err(why) => return Ok(Err(why)),
+            Err(said) => return Ok(said),
         };
         let text = format!(
             "In a checkout of https://github.com/{repository}, at the newest commit of its main branch, run this command in the \
              next five minutes:\n\nrepolice push {}\n\nIf the program is not there, install it first: {INSTALL}",
             push::url(&self.config, repository.clone())?
         );
-        Ok(Ok(text))
+        let line = Some("It gave the command, whose URL works for five minutes.".to_owned());
+        Ok(Said { line, ..Said::new(Ending::Ok, text) })
     }
 
     async fn take(&self, input: Map<String, Value>, person: &Person) -> Told {
         let TakeInput { repository, model, kind } = match read(input) {
             Ok(input) => input,
-            Err(why) => return Ok(Err(why)),
+            Err(said) => return Ok(said),
         };
         let model = model_name(&model);
         if model.is_empty() {
-            return Ok(Err(
-                "`model` has no name. Write the exact name of the model that you run on."
-                    .to_owned(),
+            return Ok(Said::new(
+                Ending::Invalid,
+                "`model` has no name. Write the exact name of the model that you run on.",
             ));
         }
         let kinds = match self.config.models.kinds(kind, &model) {
             Ok(kinds) => kinds,
-            Err(why) => return Ok(Err(why)),
+            Err(why) => return Ok(Said::new(Ending::Refused, why)),
         };
         let task = checks::take(&self.database, &repository, &kinds, &model, &person.email).await?;
-        Ok(Ok(match task {
-            Some(task) => told(&repository, &task)?,
-            None if checks::is_paused(&self.database, &repository).await? => format!(
+        if let Some(task) = task {
+            let Check { rule, package, .. } = &task.task.check;
+            let line = format!("Task {}: {} {rule} {package}.", task.id, task.kind.name());
+            let text = told(&repository, &task)?;
+            return Ok(Said { ending: Ending::Ok, text, line: Some(line), job: Some(task.id) });
+        }
+        if checks::is_paused(&self.database, &repository).await? {
+            let text = format!(
                 "A person paused the queue of {repository}. Take no more tasks, start no subagent, and tell the person."
-            ),
-            None => {
-                let db = &mut *self.database.acquire().await?;
-                no_task(
-                    &kinds,
-                    &model,
-                    &checks::left(db, &self.config.models, &repository, &model).await?,
-                )
-            }
-        }))
+            );
+            return Ok(Said::new(Ending::Empty, text));
+        }
+        let db = &mut *self.database.acquire().await?;
+        let left = checks::left(db, &self.config.models, &repository, &model).await?;
+        let text = no_task(&kinds, &model, &left);
+        Ok(Said { line: last_line(&text), ..Said::new(Ending::Empty, text) })
     }
 
     async fn done(&self, input: Map<String, Value>) -> Told {
@@ -254,11 +314,18 @@ impl Tools {
             Ok(DoneInput { ticket, answer }) => {
                 let ended =
                     checks::done(&self.database, &self.config.models, &ticket, &answer).await?;
-                Ok(ended.map(|Ended { said, line }| {
-                    format!("{said} Take no other task. Your last message is this line, and nothing more:\n\n{line}")
-                }))
+                Ok(match ended {
+                    Ok(Ended { said, line }) => {
+                        let text = format!(
+                            "{said} Take no other task. Your last message is this line, and nothing more:\n\n{line}"
+                        );
+                        let line = Some(format!("{said} {line}"));
+                        Said { line, ..Said::new(Ending::Ok, text) }
+                    }
+                    Err(why) => Said::new(Ending::Refused, why),
+                })
             }
-            Err(why) => Ok(Err(why)),
+            Err(said) => Ok(said),
         }
     }
 
@@ -266,39 +333,45 @@ impl Tools {
         match read(input) {
             Ok(FailInput { ticket, why }) => {
                 let ended = checks::fail(&self.database, &ticket, &why).await?;
-                Ok(ended.map(|()| "The task is free for another AI.".to_owned()))
+                Ok(Said::of(ended.map(|()| "The task is free for another AI.".to_owned())))
             }
-            Err(why) => Ok(Err(why)),
+            Err(said) => Ok(said),
         }
     }
 
     async fn release(&self, input: Map<String, Value>) -> Told {
         let ReleaseInput { repository, number } = match read(input) {
             Ok(input) => input,
-            Err(why) => return Ok(Err(why)),
+            Err(said) => return Ok(said),
         };
-        Ok(if checks::release(&self.database, &repository, number).await? {
+        Ok(Said::of(if checks::release(&self.database, &repository, number).await? {
             Ok(format!("Task {number} is free for another AI. Its old ticket does not work now."))
         } else {
             Err(format!(
                 "No AI has task {number} of {repository} now: it waits, it has an end, or it is not there."
             ))
-        })
+        }))
     }
 
     async fn reports(&self, input: Map<String, Value>) -> Told {
         let ReportsInput { repository, package } = match read(input) {
             Ok(input) => input,
-            Err(why) => return Ok(Err(why)),
+            Err(said) => return Ok(said),
         };
         let (reports, waiting) =
             checks::checked(&self.database, &repository, package.as_deref()).await?;
         let list = serde_json::to_string_pretty(&reports)?;
         let count = reports.len();
-        Ok(Ok(format!(
+        let text = format!(
             "{count} checked reports are open. {waiting} initial reports wait for a review.\n{list}"
-        )))
+        );
+        Ok(Said::new(Ending::Ok, text))
     }
+}
+
+/// The line that an AI gives to the one that started it.
+fn last_line(text: &str) -> Option<String> {
+    text.lines().last().map(ToOwned::to_owned)
 }
 
 /// The answer of `take` when it has no task for this model. That this model can do no more is not the same as an empty queue.
@@ -333,7 +406,7 @@ pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, line }:
 
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
-    let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports } = task;
+    let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports, .. } = task;
     let Check { rule, package, .. } = check;
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\

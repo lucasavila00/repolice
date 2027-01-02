@@ -22,7 +22,7 @@
 //!
 //! | Path | Who calls it |
 //! | --- | --- |
-//! | `/`, `/overview`, `/reports`, `/reports/<number>`, `/queue`, `/jobs/<number>`, `/connect` | A person: the pages of `packages/repolice-web`, with Inertia |
+//! | `/`, `/overview`, `/reports`, `/reports/<number>`, `/queue`, `/jobs/<number>`, `/activity`, `/connect` | A person: the pages of `packages/repolice-web`, with Inertia |
 //! | `/actions/…` | These pages: a person stops and starts the tasks of a repository, and signs out |
 //! | `/app/…` | The browser: the files of the web app |
 //! | `/mcp` | An AI, with a token of this server |
@@ -30,6 +30,9 @@
 //! | `/register`, `/authorize`, `/token`, `/.well-known/…` | An MCP client, for its sign-in: this server is its OAuth server |
 //! | `/login`, `/callback` | The browser, before and after the sign-in at the issuer |
 //! | `/health` | A probe |
+//!
+//! The page `/activity` shows each call of a tool and each upload of `repolice push`, also those that failed. The tool `reports` is not
+//! there: it changes nothing. The log never has a ticket, a token or the URL of `push`.
 //!
 //! The sign-in comes from `aula-cloud-bff` of <https://github.com/lucasavila00/aula>.
 //!
@@ -49,6 +52,7 @@
 //! The tests need the Postgres of `compose.yaml`, and its URL in `DATABASE_URL`. After a change of a query or a table, run
 //! `./queries.sh` at the root of this repository: it writes `.sqlx`, which a build with no database reads.
 
+mod activity;
 mod answer;
 mod checks;
 mod config;

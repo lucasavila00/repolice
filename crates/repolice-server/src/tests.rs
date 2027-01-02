@@ -1,25 +1,28 @@
 //! Stories of the tasks, each in a new database.
 
 use std::slice::from_ref;
+use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use repolice_core::{Check, Checks};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
+use crate::activity::{Call, CallFind, Ending, Show, calls};
 use crate::checks::{
     self, Answer, Found, Kind, Left, Outcome, Place, Taken, checked, done, fail, left, release,
     repositories, take,
 };
 use crate::config::{Config, Origin};
-use crate::mcp::{no_task, told};
+use crate::mcp::{Said, Tools, no_task, told};
 use crate::models::{Models, list, model_name, reviewers};
 use crate::push::{self, Key};
 use crate::reports::{self, Find, Verdict};
 use crate::sealed::{Use, seal_value};
 use crate::server::{Server, router};
+use crate::sign_in::Person;
 use crate::web_app::WebApp;
 
 const SHOP: &str = "acme/shop";
@@ -971,7 +974,9 @@ async fn with_no_sign_in_there_is_no_queue(database: PgPool) {
         .body(Body::from(r#"{ "queue": "acme/shop", "stop": true }"#));
     send(pause.unwrap()).await;
     assert!(!checks::is_paused(&pool, SHOP).await.unwrap());
-    for path in ["/", "/overview", "/queue", "/jobs/1", "/reports", "/reports/1", "/connect"] {
+    for path in
+        ["/", "/overview", "/queue", "/jobs/1", "/reports", "/reports/1", "/activity", "/connect"]
+    {
         let page = send(Request::get(path).body(Body::empty()).unwrap()).await;
         let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
         let page = str::from_utf8(&page).unwrap();
@@ -1013,9 +1018,164 @@ async fn a_url_of_push_adds_checks_for_five_minutes(database: PgPool) {
         assert_eq!(send(&format!("/push/{key}")).await.0, StatusCode::FORBIDDEN);
     }
     assert!(next(&database, None).await.is_none());
+    // Only the key that this server made is in the log: another one can come from anyone.
+    let rows = logged(&database, CallFind::default()).await;
+    let [row] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!(
+        (&*row.tool, row.ending, row.repository.as_deref()),
+        ("upload", Ending::Refused, Some(SHOP))
+    );
 
     let path = url.strip_prefix("https://app.test").unwrap();
     let added = send(path).await;
     assert_eq!(added, (StatusCode::OK, "acme/shop: 1 of 1 checks need a new look.\n".to_owned()));
     assert_eq!(next(&database, None).await.unwrap().task.check.package, "crates/list");
+
+    let wrong = Request::post(path).header(header::CONTENT_TYPE, "application/json");
+    let wrong = app.clone().oneshot(wrong.body(Body::from("{}")).unwrap()).await.unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let rows = logged(&database, CallFind::default()).await;
+    assert!(
+        rows[0].ending == Ending::Invalid && rows[0].said.contains("missing field"),
+        "{rows:?}"
+    );
+    assert_eq!((rows[1].ending, &*rows[1].said), (Ending::Ok, added.1.trim()));
+    assert_eq!(rows[1].input, json!({ "repository": SHOP, "commit": "c1", "checks": 1 }));
+    assert!(!log_text(&database).await.contains(path.strip_prefix("/push/").unwrap()));
+}
+
+/// The calls in the log, the newest first.
+async fn logged(database: &PgPool, find: CallFind) -> Vec<Call> {
+    calls(database, &find).await.unwrap().rows
+}
+
+/// All that the log has.
+async fn log_text(database: &PgPool) -> String {
+    let sql = "SELECT COALESCE(string_agg(calls::TEXT, ' '), '') FROM calls";
+    sqlx::query_scalar(sql).fetch_one(database).await.unwrap()
+}
+
+/// Calls a tool as the MCP server does it.
+async fn call(tools: &Tools, tool: &'static str, input: Value) -> Said {
+    let input: Map<String, Value> = serde_json::from_value(input).unwrap();
+    tools.call(tool, input, &Person { email: ANA.to_owned() }).await.unwrap()
+}
+
+#[sqlx::test]
+async fn each_call_is_in_the_log_with_no_secret(database: PgPool) {
+    tables(&database).await;
+    let checks = ["a", "b"].map(|package| check("no-panic", package, "1"));
+    push(&database, SHOP, "c1", &checks).await.unwrap();
+    let tools = Tools::new(Arc::new(config()), database.clone());
+    let newest = async || logged(&database, CallFind::default()).await.remove(0);
+    let ticket_of = |said: &Said| {
+        let line = said.text.lines().next().unwrap();
+        line.strip_prefix("Ticket: ").unwrap().to_owned()
+    };
+    let take = json!({ "repository": SHOP, "model": format!("openrouter/deepseek/{ONE}:floor") });
+
+    // An input with a wrong form. Of a field that nobody knows, only the name is there.
+    call(&tools, "take", json!({ "repository": SHOP, "modle": "my-secret" })).await;
+    let row = newest().await;
+    assert_eq!((&*row.tool, row.ending), ("take", Ending::Invalid));
+    assert_eq!((row.repository.as_deref(), row.model, row.job), (Some(SHOP), None, None));
+    assert_eq!(row.person.as_deref(), Some(ANA));
+    assert_eq!(row.input, json!({ "repository": SHOP, "modle": "not saved" }));
+    assert!(row.said.contains("unknown field `modle`"), "{}", row.said);
+
+    // No task, and a model that is not registered.
+    call(&tools, "take", json!({ "repository": "acme/other", "model": ONE })).await;
+    let row = newest().await;
+    assert_eq!((row.ending, row.repository.as_deref()), (Ending::Empty, Some("acme/other")));
+    assert!(row.said.starts_with("NO open TASK.") && row.said.contains("Queue: "), "{}", row.said);
+    call(&tools, "take", json!({ "repository": SHOP, "model": "OpenCode" })).await;
+    let row = newest().await;
+    assert_eq!((row.ending, row.model.as_deref()), (Ending::Refused, Some("opencode")));
+
+    // A task: the line, and not the prompt.
+    let task = call(&tools, "take", take.clone()).await;
+    let ticket = ticket_of(&task);
+    let row = newest().await;
+    let job = row.job.unwrap();
+    assert_eq!((row.ending, row.model.as_deref(), row.has_job), (Ending::Ok, Some(ONE), true));
+    assert_eq!(row.said, format!("Task {job}: suspect no-panic a."));
+
+    // The ticket gives the job. The answer is there only when it is not in the job.
+    let wrong = json!({ "outcomes": [{ "right": format!("I have {ticket}.") }] });
+    call(&tools, "done", json!({ "ticket": ticket, "answer": wrong })).await;
+    let row = newest().await;
+    assert_eq!(
+        (row.ending, row.job, row.repository.as_deref()),
+        (Ending::Refused, Some(job), Some(SHOP))
+    );
+    assert_eq!(row.model.as_deref(), Some(ONE));
+    let kept = json!({ "outcomes": [{ "right": "I have (hidden)." }] });
+    assert_eq!(row.input, json!({ "ticket": "not saved", "answer": kept }));
+    let right = json!({ "ticket": ticket, "answer": found(vec![]) });
+    call(&tools, "done", right.clone()).await;
+    let row = newest().await;
+    assert_eq!((row.ending, row.job), (Ending::Ok, Some(job)));
+    assert_eq!(row.input, json!({ "ticket": "not saved", "answer": "in the job" }));
+    assert!(
+        row.said.starts_with("Saved. DONE task ") && row.said.contains("Queue: "),
+        "{}",
+        row.said
+    );
+    call(&tools, "done", right).await;
+    let row = newest().await;
+    assert!(row.ending == Ending::Refused && row.said.starts_with("No open task"), "{row:?}");
+
+    // `release` deletes a look, and the log still has its number.
+    let second = ticket_of(&call(&tools, "take", take.clone()).await);
+    let job = newest().await.job.unwrap();
+    call(&tools, "release", json!({ "repository": SHOP, "number": second })).await;
+    assert_eq!(newest().await.ending, Ending::Invalid);
+    call(&tools, "release", json!({ "repository": SHOP, "number": job })).await;
+    let row = newest().await;
+    assert_eq!((row.ending, row.job, row.has_job), (Ending::Ok, Some(job), false));
+    let third = ticket_of(&call(&tools, "take", take.clone()).await);
+    call(&tools, "fail", json!({ "ticket": third, "why": format!("{third} does not work\0") }))
+        .await;
+    let row = newest().await;
+    assert_eq!((row.ending, &row.input["why"]), (Ending::Ok, &json!("(hidden) does not work")));
+
+    let url = call(&tools, "push", json!({ "repository": SHOP })).await.text;
+    let url = url.split_whitespace().find(|word| word.contains("/push/")).unwrap();
+    call(&tools, "take", json!({ "repository": url, "model": ONE })).await;
+    let all = log_text(&database).await;
+    for secret in [&*ticket, &*second, &*third, url.rsplit('/').next().unwrap(), "my-secret"] {
+        assert!(!all.contains(secret), "{secret} is in {all}");
+    }
+
+    // `reports` only reads.
+    let count = logged(&database, CallFind::default()).await.len();
+    call(&tools, "reports", json!({ "repository": SHOP })).await;
+    assert_eq!(logged(&database, CallFind::default()).await.len(), count);
+
+    // The filters. The sums are always of all the calls.
+    let failed =
+        CallFind { show: Some(Show::Failed), tool: Some("done".to_owned()), ..CallFind::default() };
+    assert_eq!(logged(&database, failed).await.len(), 2);
+    let model =
+        CallFind { model: Some("opencode".to_owned()), page: Some(1), ..CallFind::default() };
+    let found = calls(&database, &model).await.unwrap();
+    let all: i64 = found.sums.iter().map(|sum| sum.count).sum();
+    assert_eq!((found.rows.len(), all), (1, i64::try_from(count).unwrap()));
+    let after = CallFind { page: Some(2), ..CallFind::default() };
+    assert!(logged(&database, after).await.is_empty());
+
+    // A log that does not work stops nothing.
+    sqlx::query("DROP TABLE calls").execute(&database).await.unwrap();
+    assert!(call(&tools, "take", take).await.text.starts_with("Ticket: "));
+}
+
+#[sqlx::test]
+async fn a_large_answer_is_cut_in_the_log(database: PgPool) {
+    tables(&database).await;
+    let tools = Tools::new(Arc::new(config()), database.clone());
+    let answer = found(vec![Place { fact: "é".repeat(30_000), ..place("a.rs") }]);
+    call(&tools, "done", json!({ "ticket": "old", "answer": answer })).await;
+    let rows = logged(&database, CallFind::default()).await;
+    let text = rows[0].input.as_str().unwrap();
+    assert!(text.len() < 20_010 && text.ends_with("é…"), "{}", text.len());
 }
