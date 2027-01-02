@@ -8,6 +8,7 @@ import type {
   Level,
   List,
   Review,
+  Step,
   Sum,
   Verdict,
   Waits,
@@ -94,15 +95,23 @@ export const SHOP: readonly Finding[] = REPORTS.slice(0, 14).map((report, index)
   package: `packages/${["cart", "prices", "orders"][index % 3] ?? ""}`,
 }));
 
-/** Each rule with each package. `waits` is the part that waits for a look, and three of them run. */
-export const checks = (waits: number): readonly CheckOf[] => {
-  const packages = [...new Set(REPORTS.map((report) => report.package))].toSorted();
+/** Each rule with each package. `waits` is the part that waits for a look, and some of them run. */
+export const checks = (waits: number, reports: readonly Finding[]): readonly CheckOf[] => {
+  const packages = [...new Set(reports.map((report) => report.package))].toSorted();
   const rules = ["a-rule-has-no-special-case", "one-place-for-each-thing", "the-author-decides", "the-role-decides"];
-  return packages
-    .flatMap((name) => rules.map((rule) => ({ package: name, rule })))
+  return rules
+    .flatMap((rule) => packages.map((name) => ({ package: name, rule })))
     .map((pair, index) => {
-      const isDone = (index * 37) % 100 >= waits * 100;
-      return { ...pair, look: isDone ? "done" : index % 23 === 0 ? "runs" : "waits" };
+      const step = (isLeft: boolean): Step => (!isLeft ? "done" : index % 17 === 0 ? "runs" : "waits");
+      const has = (of: Waits): boolean =>
+        reports.some((report) => report.package === pair.package && report.rule === pair.rule && report.waits === of);
+      return {
+        ...pair,
+        look: step((index * 37) % 100 < waits * 100),
+        first: step(has("first")),
+        second: step(has("second")),
+        decision: step(has("decision")),
+      };
     });
 };
 

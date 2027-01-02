@@ -78,9 +78,9 @@ export type CallSum = { repository: string | null | undefined, model: string | n
 export type Calls = { now: string, sums: ReadonlyArray<CallSum>, rows: ReadonlyArray<Call>, page: number, pageSize: number, };
 
 /**
- * A rule and a package, for a page.
+ * A rule and a package, and where it is in each stage. It can be in more than one: a package changes while its reports wait for a review.
  */
-export type CheckOf = { rule: string, package: string, look: LookStep, };
+export type CheckOf = { rule: string, package: string, look: Step, first: Step, second: Step, decision: Step, };
 
 export type ConnectProps = { email: string, repositories: ReadonlyArray<string>, mcp: string, of: Of, };
 
@@ -273,17 +273,12 @@ find?: string | null | undefined,
 page?: number | null | undefined, };
 
 /**
- * Where the `suspect` look of a check is. `runs`: an AI does it now.
- */
-export type LookStep = "waits" | "runs" | "done";
-
-/**
  * The query string of a page that has only the repository.
  */
 export type Of = { repository?: string | null | undefined, };
 
 /**
- * `checks`: each rule and package, and where its look is. What its reports wait for is in `sums`.
+ * `checks`: each rule and package, and where it is in each stage.
  */
 export type OverviewProps = { email: string, repositories: ReadonlyArray<string>, checks: ReadonlyArray<CheckOf>, lastPush: LastPush | null | undefined, sums: ReadonlyArray<Sum>, of: Of, };
 
@@ -434,6 +429,11 @@ oldestWaitingSeconds: number | null | undefined, };
  * Where a job is: `State` of `job-queue`, in JSON.
  */
 export type State = "active" | "waiting" | "paused" | "completed" | "failed";
+
+/**
+ * Where a check is in one stage of the work. `waits`: an AI must do it. `runs`: an AI does it now. `done`: nothing is left in this stage.
+ */
+export type Step = "waits" | "runs" | "done";
 
 /**
  * How many reports there are with the same package, sentence of a rule, verdict, level and next step.
