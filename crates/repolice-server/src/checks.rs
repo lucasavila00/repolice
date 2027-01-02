@@ -31,7 +31,7 @@ use std::mem::discriminant;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use job_queue::view::{Filter, State, counts, jobs};
+use job_queue::view::{Filter, State, jobs};
 use job_queue::{Job, NewJob};
 use repolice_core::{Check, Checks};
 use schemars::JsonSchema;
@@ -40,7 +40,6 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::answer::Failure;
-use crate::models::Models;
 
 /// An AI has a task for this time.
 const LOCK: Duration = Duration::from_secs(2 * 3600);
@@ -548,67 +547,72 @@ pub async fn is_paused(database: &PgPool, repository: &str) -> Result<bool, Fail
 pub struct Ended {
     /// What happened to the answer.
     pub said: &'static str,
-    /// The task in one line, for the AI that started this one.
+    /// What the AI did and what is left for it, in one line for the AI that started it.
     pub line: String,
 }
 
-/// What is left to do in a queue.
+/// What is left to do in a queue, for an AI of one model.
+#[derive(Default)]
 pub struct Left {
     /// The checks that wait for a `suspect` look, which moves them to their reviews.
     pub wait: usize,
-    /// The second reviews that wait, and whose first one is of this model.
+    /// Those of them that this model failed too often.
+    pub failed: usize,
+    /// The checks for which this model can give a hint.
+    pub hints: usize,
+    /// The reviews that wait.
+    pub reviews: usize,
+    /// Those of them whose first review is of this model.
     pub second_reviews: usize,
-    /// All the numbers, for an AI of one model: the only thing that says if the queue is empty.
-    pub line: String,
+    /// The `decide` tasks that wait.
+    pub decides: usize,
+}
+
+impl Left {
+    /// The tasks of this kind that this model can have now, as a sentence for the AI.
+    fn ready(&self, kind: Kind) -> String {
+        let count = match kind {
+            Kind::Suspect => self.wait - self.failed,
+            Kind::Hint => self.hints,
+            Kind::Review => self.reviews - self.second_reviews,
+            Kind::Decide => self.decides,
+        };
+        let kind = kind.name();
+        match count {
+            0 => format!("No other {kind} task is ready for you now."),
+            1 => format!("1 more {kind} task is ready for you."),
+            _ => format!("{count} more {kind} tasks are ready for you."),
+        }
+    }
 }
 
 /// What is left to do, for an AI of the model `model`.
-pub async fn left(
-    db: &mut PgConnection,
-    models: &Models,
-    repository: &str,
-    model: &str,
-) -> Result<Left, Failure> {
+pub async fn left(db: &mut PgConnection, repository: &str, model: &str) -> Result<Left, Failure> {
     let running = open(db, repository, &LOOKS).await?;
     let failed = failed(db, repository, model).await?;
     let rows = rows(db, repository).await?;
-    let wait = rows.iter().filter(|row| row.waits(&running)).count();
-    let run = running.iter().filter(|open| open.kind == Kind::Suspect).count();
-    let can_hint =
-        |row: &&Row| row.can_hint(model, &running) && row.failures(&failed) < MOST_FAILURES;
-    let hints = rows.iter().filter(can_hint).count();
-    let of = |kind: Kind| {
+    let is_failed = |row: &Row| row.failures(&failed) >= MOST_FAILURES;
+    let waits: Vec<_> = rows.iter().filter(|row| row.waits(&running)).collect();
+    let hints = rows.iter().filter(|row| row.can_hint(model, &running) && !is_failed(row)).count();
+    let waiting = async |db: &mut PgConnection, kind: Kind| {
         let (queue, name) = (Some(repository.to_owned()), Some(kind.name().to_owned()));
-        Filter { queue, name, find: None }
+        let filter = Filter { queue, name, find: None };
+        jobs(db, &filter, Some(State::Waiting), 0, i64::MAX).await
     };
-    let count = async |db: &mut PgConnection, kind: Kind, state: State| {
-        let counts = counts(db, &of(kind)).await?;
-        let count = counts.iter().find(|(it, _)| *it == state).map_or(0, |(_, count)| *count);
-        Ok::<_, Failure>(count)
-    };
-    let reviews = jobs(db, &of(Kind::Review), Some(State::Waiting), 0, i64::MAX).await?;
-    let second_reviews = reviews.iter().filter(|job| job.data["reviewed_by"] == model).count();
-    let others = if models.can(Kind::Review, model) { second_reviews } else { reviews.len() };
-    let others = if others == 0 { String::new() } else { format!(" ({others} for another model)") };
-    let line = format!(
-        "suspect {wait} wait, {run} run; review {} wait{others}, {} run; decide {} wait, {} run",
-        reviews.len(),
-        count(db, Kind::Review, State::Active).await?,
-        count(db, Kind::Decide, State::Waiting).await?,
-        count(db, Kind::Decide, State::Active).await?,
-    );
-    let line = if models.can(Kind::Hint, model) {
-        format!("{line}; this model can give a hint for {hints} checks")
-    } else {
-        line
-    };
-    Ok(Left { wait, second_reviews, line })
+    let reviews = waiting(db, Kind::Review).await?;
+    Ok(Left {
+        wait: waits.len(),
+        failed: waits.iter().filter(|row| is_failed(row)).count(),
+        hints,
+        reviews: reviews.len(),
+        second_reviews: reviews.iter().filter(|job| job.data["reviewed_by"] == model).count(),
+        decides: waiting(db, Kind::Decide).await?.len(),
+    })
 }
 
 /// Saves the answer of a task and says so, or says why it is refused.
 pub async fn done(
     database: &PgPool,
-    models: &Models,
     ticket: &str,
     answer: &Answer,
 ) -> Result<Result<Ended, String>, Failure> {
@@ -617,15 +621,20 @@ pub async fn done(
         return Ok(Err(NO_TICKET.to_owned()));
     };
     let task = Task::of(&job)?;
-    if let Err(why) = check(Kind::of(&job.name)?, &task, answer) {
+    let kind = Kind::of(&job.name)?;
+    if let Err(why) = check(kind, &task, answer) {
         return Ok(Err(why));
     }
-    let places = match answer {
-        Answer::Found(found) => format!(", {} places", found.places.len()),
-        Answer::Outcomes(outcomes) => format!(", {} reports", outcomes.len()),
+    let (did, count, thing) = match answer {
+        Answer::Found(found) => ("found", found.places.len(), "place"),
+        Answer::Outcomes(outcomes) if kind == Kind::Decide => {
+            ("decided on", outcomes.len(), "report")
+        }
+        Answer::Outcomes(outcomes) => ("reviewed", outcomes.len(), "report"),
     };
+    let s = if count == 1 { "" } else { "s" };
     let Check { rule, package, .. } = &task.check;
-    let this = format!("DONE task {}: {} {rule} {package}{places}.", job.id, job.name);
+    let this = format!("Done: {did} {count} {thing}{s} in {package} (rule {rule}).");
     let model = task.model.clone().unwrap_or_default();
     hold(&mut change, &job.queue).await?;
     let said = match answer {
@@ -645,8 +654,7 @@ pub async fn done(
         }
     };
     job_queue::complete(&mut change, ticket, &serde_json::to_value(answer)?).await?;
-    let line =
-        format!("{this} Queue: {}.", left(&mut change, models, &job.queue, &model).await?.line);
+    let line = format!("{this} {}", left(&mut change, &job.queue, &model).await?.ready(kind));
     change.commit().await?;
     Ok(Ok(Ended { said, line }))
 }
