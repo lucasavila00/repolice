@@ -57,7 +57,7 @@ export function Pushed({ repository, last }: { readonly repository: string; read
   return (
     <span>
       Last push: <strong>{ago(last.at, last.now)}</strong> ({moment(last.at)}), commit{" "}
-      <a className="font-mono" href={`https://github.com/${repository}/commit/${last.commit}`}>
+      <a className="font-mono text-kumo-link underline" href={`https://github.com/${repository}/commit/${last.commit}`}>
         {last.commit.slice(0, 7)}
       </a>
     </span>
