@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { userEvent, within } from "storybook/test";
 
+import type { Finding } from "../src/contract.ts";
 import { pages } from "../src/pages.tsx";
-import { BOARD, REPORTS, REPOSITORIES, SHOP, calls, list, sums, unreviewed } from "./data.ts";
+import { BOARD, MANY, REPORTS, REPOSITORIES, SHOP, calls, disagreed, list, sums, unreviewed } from "./data.ts";
 import { PageStory } from "./page-story.tsx";
 
 const meta = { title: "Pages" } satisfies Meta;
@@ -24,29 +25,58 @@ const HOME = [
   { name: "acme/website", isPaused: false, needLook: 0, openTasks: 31 },
 ];
 export const Home: Story = {
-  render: () => <PageStory page={pages.Home} props={{ email, list: HOME, sums: sums([...SHOP, ...REPORTS]) }} />,
+  render: () => <PageStory page={pages.Home} props={{ email, list: HOME, sums: sums([...SHOP, ...MANY]) }} />,
 };
 export const HomeEmpty: Story = {
   render: () => <PageStory page={pages.Home} props={{ email, list: [], sums: [] }} />,
 };
 export const Overview: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ ...shared, sums: sums(REPORTS), of }} />,
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, sums: sums(REPORTS), of }} />,
+};
+/** As many reports as a real repository has. */
+export const OverviewOfManyReports: Story = {
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, sums: sums(MANY), of }} />,
 };
 /** The suspect tasks run, and no review did anything. */
 export const OverviewWithNoReview: Story = {
   render: () => (
-    <PageStory page={pages.Overview} props={{ ...shared, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }} />
+    <PageStory
+      page={pages.Overview}
+      props={{ ...shared, needLook: 84, sums: sums(unreviewed(REPORTS.slice(0, 9))), of }}
+    />
   ),
 };
 /** An install with one repository has no choice in the bar. */
 export const OverviewOfTheOnlyOne: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ email, repositories: [aula], sums: sums(REPORTS), of }} />,
+  render: () => (
+    <PageStory page={pages.Overview} props={{ email, repositories: [aula], needLook: 0, sums: sums(REPORTS), of }} />
+  ),
 };
 export const OverviewEmpty: Story = {
-  render: () => <PageStory page={pages.Overview} props={{ ...shared, sums: [], of }} />,
+  render: () => <PageStory page={pages.Overview} props={{ ...shared, needLook: 84, sums: [], of }} />,
 };
 export const Reports: Story = {
   render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list(REPORTS, open), find: of }} />,
+};
+export const ReportsOfManyReports: Story = {
+  render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list(MANY, open), find: of }} />,
+};
+/** From the number on the overview. */
+export const ReportsThatDisagree: Story = {
+  render: () => {
+    const rows = [...disagreed("right").slice(0, 2), ...disagreed("initial").slice(0, 3)];
+    const others = REPORTS.filter(({ id }) => !rows.some((row) => row.id === id));
+    return (
+      <PageStory
+        page={pages.Reports}
+        props={{
+          ...shared,
+          list: { ...list(rows, open), sums: sums([...others, ...rows]) },
+          find: { ...of, waits: "decision" as const },
+        }}
+      />
+    );
+  },
 };
 /** From a cell of the heatmap. */
 export const ReportsOfOneSentence: Story = {
@@ -65,9 +95,9 @@ export const ReportsOfOneSentence: Story = {
 export const ReportsEmpty: Story = {
   render: () => <PageStory page={pages.Reports} props={{ ...shared, list: list([], open), find: of }} />,
 };
-const report = (verdict: string): Story => ({
+const report = (verdict: string, reports: readonly Finding[]): Story => ({
   render: () => {
-    const found = REPORTS.find((one) => one.verdict === verdict);
+    const found = reports.find((one) => one.verdict === verdict);
     return found == null ? (
       <p>No such report.</p>
     ) : (
@@ -75,9 +105,12 @@ const report = (verdict: string): Story => ({
     );
   },
 });
-export const ReportChecked: Story = report("right");
-export const ReportNotReviewed: Story = report("initial");
-export const ReportWrong: Story = report("wrong");
+export const ReportChecked: Story = report("right", REPORTS);
+export const ReportNotReviewed: Story = report("initial", REPORTS);
+export const ReportWrong: Story = report("wrong", REPORTS);
+export const ReportReviewsDisagree: Story = report("initial", disagreed("initial"));
+/** A checked report that the reviews looked at again keeps its verdict until the decision. */
+export const ReportCheckedReviewsDisagree: Story = report("right", disagreed("right"));
 export const Queue: Story = {
   render: () => (
     <PageStory page={pages.Queue} props={{ ...shared, needLook: 84, board: BOARD, look: { queue: aula } }} />

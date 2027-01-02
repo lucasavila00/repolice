@@ -1,4 +1,4 @@
-// The overview of a repository: where the reports are, and how many were right.
+// The overview of a repository: what to correct, where the work is, where the reports are, and how many were right.
 import type { Capabilities } from "@beff/diy";
 import { Empty, LayerCard, Text } from "@cloudflare/kumo";
 import { InertiaLink } from "aula-inertia/react";
@@ -10,7 +10,19 @@ import type { AppInertia } from "../capabilities.ts";
 import type { Of, Sum } from "../contract.ts";
 import { Breakdown, Legend } from "./breakdown.tsx";
 import { Heatmap } from "./heatmap.tsx";
-import { counts, groups, open, packageKey, rightPercent, sentenceKey } from "./verdict.tsx";
+import {
+  LEVEL_FINDS,
+  STEPS,
+  WAITS,
+  counts,
+  groups,
+  levelOf,
+  levelWords,
+  open,
+  rightPercent,
+  sentenceKey,
+  total,
+} from "./verdict.tsx";
 
 const TILE = "rounded-xl text-kumo-default no-underline hover:outline-2 hover:outline-kumo-brand";
 
@@ -25,44 +37,85 @@ function Part({ title, children }: { readonly title: string; readonly children: 
   );
 }
 
+/** A phone has no place for the long texts: all the numbers must be there with no scroll. */
+const NOT_ON_A_PHONE = "upto640:hidden";
+
+/** Numbers in one row. On a phone they are in two columns. */
+function Group({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <Text variant="heading" as="h2">
+        {title}
+      </Text>
+      <div className="grid grid-cols-4 gap-3 upto640:grid-cols-2 upto640:gap-2">{children}</div>
+    </section>
+  );
+}
+
 export function Overview({
   capabilities,
+  needLook,
   sums,
   of,
   isDark,
 }: {
   readonly capabilities: Capabilities<AppInertia>;
+  /** The pairs of a rule and a package that wait for a look. */
+  readonly needLook: number;
   readonly sums: readonly Sum[];
   readonly of: Of;
   readonly isDark: boolean;
 }) {
-  if (sums.length === 0) {
-    return <Empty title="No reports yet" description="An AI adds them when it does the suspect tasks of the queue." />;
-  }
   const all = counts(sums);
   const percent = rightPercent(all);
-  const reviewed = all.right + all.closed + all.wrong;
-  const withOpen = groups(sums, packageKey).filter((group) => open(counts(group)) > 0).length;
+  const count = (is: (sum: Sum) => boolean): number => total(counts(sums.filter(is)));
+  const work = (
+    <Group title="Where the work is">
+      {/* These are no reports yet: the queue has their number too. */}
+      <InertiaLink capabilities={capabilities} to="/queue" search={{ queue: of.repository }} className={TILE}>
+        <Tile label="Waits for a look" value={thousands(needLook)}>
+          <span className={NOT_ON_A_PHONE}>A rule and a package that are new, or that changed</span>
+        </Tile>
+      </InertiaLink>
+      {STEPS.map((waits) => (
+        <InertiaLink key={waits} capabilities={capabilities} to="/reports" search={{ ...of, waits }} className={TILE}>
+          <Tile label={WAITS[waits][0]} value={thousands(count((sum) => sum.waits === waits))}>
+            <span className={NOT_ON_A_PHONE}>{WAITS[waits][1]}</span>
+          </Tile>
+        </InertiaLink>
+      ))}
+    </Group>
+  );
+  if (sums.length === 0) {
+    return (
+      <>
+        {work}
+        <Empty title="No reports yet" description="They come when an AI looks at the packages." />
+      </>
+    );
+  }
   return (
     <>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(12.5rem,45%),1fr))] gap-3">
-        <InertiaLink capabilities={capabilities} to="/reports" search={{ ...of, verdict: "right" }} className={TILE}>
-          <Tile label="Checked reports" value={thousands(all.right)}>
-            The code breaks the rule
-          </Tile>
-        </InertiaLink>
-        <InertiaLink capabilities={capabilities} to="/reports" search={{ ...of, verdict: "initial" }} className={TILE}>
-          <Tile label="Not reviewed" value={thousands(all.initial)}>
-            A review says if they are right
-          </Tile>
-        </InertiaLink>
-        <Tile label="Were right" value={percent == null ? "–" : `${String(percent)}%`}>
-          {reviewed === 0 ? "No report has a review" : `Of ${thousands(reviewed)} reviewed reports`}
-        </Tile>
-        <Tile label="Packages" value={thousands(withOpen)}>
-          With an open report
-        </Tile>
-      </div>
+      <Group title="What to correct now">
+        {LEVEL_FINDS.map((level) => {
+          const here = count((sum) => sum.verdict === "right" && (sum.level ?? "unknown") === level);
+          const [name, text] = levelWords(levelOf(level));
+          return (
+            <InertiaLink
+              key={level}
+              capabilities={capabilities}
+              to="/reports"
+              search={{ ...of, verdict: "right", level }}
+              className={TILE}
+            >
+              <Tile label={name} value={thousands(here)} isUrgent={level === "user" && here > 0}>
+                <span className={NOT_ON_A_PHONE}>{text}</span>
+              </Tile>
+            </InertiaLink>
+          );
+        })}
+      </Group>
+      {work}
       <Part title="Where the open reports are">
         {open(all) === 0 ? (
           <span>No report is open.</span>
@@ -70,40 +123,27 @@ export function Overview({
           <Heatmap capabilities={capabilities} sums={sums} isDark={isDark} />
         )}
       </Part>
-      <div className="px-4 pt-2">
+      <Part title="How good each rule is">
+        {percent != null && (
+          <span>
+            {percent}% of the {thousands(all.right + all.closed + all.wrong)} reviewed reports were right.
+          </span>
+        )}
         <Legend of={all} isDark={isDark} />
-      </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(30rem,100%),1fr))] gap-4">
-        <Part title="Rules">
-          <Breakdown
-            capabilities={capabilities}
-            isDark={isDark}
-            lines={groups(sums, sentenceKey).flatMap((group) =>
-              group.slice(0, 1).map(({ rule, sentence }) => ({
-                key: `${rule} ${sentence}`,
-                name: sentence,
-                below: rule,
-                find: { ...of, rule, sentence },
-                sums: group,
-              })),
-            )}
-          />
-        </Part>
-        <Part title="Packages">
-          <Breakdown
-            capabilities={capabilities}
-            isDark={isDark}
-            lines={groups(sums, packageKey).flatMap((group) =>
-              group.slice(0, 1).map(({ repository, package: name }) => ({
-                key: name,
-                name,
-                find: { repository, package: name },
-                sums: group,
-              })),
-            )}
-          />
-        </Part>
-      </div>
+        <Breakdown
+          capabilities={capabilities}
+          isDark={isDark}
+          lines={groups(sums, sentenceKey).flatMap((group) =>
+            group.slice(0, 1).map(({ rule, sentence }) => ({
+              key: `${rule} ${sentence}`,
+              name: sentence,
+              below: rule,
+              find: { ...of, rule, sentence },
+              sums: group,
+            })),
+          )}
+        />
+      </Part>
     </>
   );
 }

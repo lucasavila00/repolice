@@ -19,7 +19,7 @@ use crate::config::{Config, Origin};
 use crate::mcp::{Said, Tools, no_task, told};
 use crate::models::{Models, list, model_name, reviewers};
 use crate::push::{self, Key};
-use crate::reports::{self, Find, LEVELS, Level, Verdict};
+use crate::reports::{self, Find, LEVELS, Level, LevelFind, Review, Verdict, Waits};
 use crate::sealed::{Use, seal_value};
 use crate::server::{Server, router};
 use crate::sign_in::Person;
@@ -321,6 +321,78 @@ async fn a_strong_model_decides_only_what_two_reviews_do_not_agree_on(database: 
     let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
     assert_eq!((open.len(), waiting), (2, 0));
     assert!(next(&database, None).await.is_none());
+}
+
+#[sqlx::test]
+async fn the_pages_say_what_a_report_waits_for(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &code("p1")).await.unwrap();
+    looked(&database, vec![place("a.rs"), place("b.rs"), place("c.rs")]).await;
+    let seen = async |find: Find| {
+        let list = reports::list(&database, &find).await.unwrap();
+        list.rows.into_iter().map(|row| (row.file, row.waits)).collect::<Vec<_>>()
+    };
+    let of = |waits| Find { waits: Some(waits), ..Find::default() };
+    let all = |waits| ["a.rs", "b.rs", "c.rs"].map(|file| (file.to_owned(), Some(waits)));
+    let a = ("a.rs".to_owned(), Some(Waits::Decision));
+    let b = ("b.rs".to_owned(), Some(Waits::Decision));
+
+    assert_eq!(seen(of(Waits::First)).await, all(Waits::First));
+    // An AI that has the task changes nothing.
+    let first = next(&database, None).await.unwrap();
+    assert_eq!(seen(Find::default()).await, all(Waits::First));
+    answer(&database, &first, Answer::Outcomes(vec![right(), right(), wrong()])).await.unwrap();
+    assert!(seen(of(Waits::First)).await.is_empty());
+    assert_eq!(seen(of(Waits::Second)).await, all(Waits::Second));
+    let review = second(&database).await.unwrap();
+    answer(&database, &review, Answer::Outcomes(vec![right(), wrong(), wrong()])).await.unwrap();
+
+    assert!(seen(of(Waits::Second)).await.is_empty());
+    assert_eq!(seen(of(Waits::Decision)).await, from_ref(&b));
+    let sums = reports::sums(&database, None, None).await.unwrap();
+    let waits: Vec<_> = sums.iter().map(|sum| (sum.verdict, sum.waits, sum.count)).collect();
+    assert_eq!(waits.len(), 3);
+    assert!(waits.contains(&(Verdict::Initial, Some(Waits::Decision), 1)), "{waits:?}");
+    let ids = reports::list(&database, &of(Waits::Decision)).await.unwrap().rows;
+    let report = async |id| reports::finding(&database, id).await.unwrap().unwrap();
+    let says = |outcome: &Outcome, model: &str| {
+        let (verdict, why, level) = match outcome.clone() {
+            Outcome::Right(why, level) => (Verdict::Right, why, level),
+            Outcome::Wrong(why) => (Verdict::Wrong, why, None),
+            Outcome::Closed(why) => (Verdict::Closed, why, None),
+        };
+        Review { verdict, level, why, model: Some(model.to_owned()) }
+    };
+    let found = report(ids[0].id).await;
+    assert_eq!(found.reviews, [says(&right(), ONE), says(&wrong(), FOUR)]);
+    let decide = next(&database, None).await.unwrap();
+    answer(&database, &decide, Answer::Outcomes(vec![right()])).await.unwrap();
+    assert!(seen(of(Waits::Decision)).await.is_empty());
+    assert!(report(ids[0].id).await.reviews.is_empty());
+
+    // A checked report that the reviews look at again keeps its verdict until the decision.
+    push(&database, SHOP, "c2", &code("p2")).await.unwrap();
+    looked_at_change(&database, vec![], &["a.rs"]).await;
+    let first = next(&database, None).await.unwrap();
+    answer(&database, &first, Answer::Outcomes(vec![right()])).await.unwrap();
+    let review = second(&database).await.unwrap();
+    let closed = Outcome::Closed("It has a check now.".to_owned());
+    answer(&database, &review, Answer::Outcomes(vec![closed.clone()])).await.unwrap();
+    assert_eq!(seen(of(Waits::Decision)).await, from_ref(&a));
+    let checked = Find { verdict: Some(Verdict::Right), ..of(Waits::Decision) };
+    assert_eq!(seen(checked).await, from_ref(&a));
+    let rows = reports::list(&database, &of(Waits::Decision)).await.unwrap().rows;
+    assert_eq!(report(rows[0].id).await.reviews, [says(&right(), ONE), says(&closed, FOUR)]);
+
+    // The filter of the level: only a checked report has one, or has one that is not known.
+    sqlx::query("UPDATE reports SET level = NULL WHERE file = 'b.rs'")
+        .execute(&database)
+        .await
+        .unwrap();
+    let of = |level| Find { level: Some(level), ..Find::default() };
+    assert_eq!(seen(of(LevelFind::Later)).await, [a]);
+    assert_eq!(seen(of(LevelFind::Unknown)).await, [("b.rs".to_owned(), None)]);
+    assert!(seen(of(LevelFind::User)).await.is_empty());
 }
 
 #[sqlx::test]

@@ -5,16 +5,23 @@ import type { ReactNode } from "react";
 export function Tile({
   label,
   value,
+  isUrgent,
   children,
 }: {
   readonly label: string;
   readonly value: string;
+  /** If a person must see it first. */
+  readonly isUrgent?: boolean | null | undefined;
   readonly children: ReactNode;
 }) {
   return (
     <LayerCard className="flex h-full flex-col gap-1 p-4">
       <span className="text-kumo-subtle">{label}</span>
-      <strong className="text-[24px] leading-8 font-semibold tabular-nums">{value}</strong>
+      <strong
+        className={`leading-8 font-semibold tabular-nums ${isUrgent === true ? "text-[34px] text-kumo-danger" : "text-[24px]"}`}
+      >
+        {value}
+      </strong>
       <span className="text-[13px] text-kumo-subtle">{children}</span>
     </LayerCard>
   );

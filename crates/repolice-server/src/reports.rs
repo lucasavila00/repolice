@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use ts_rs::TS;
 
 use crate::answer::Failure;
+use crate::checks;
 
 /// The number of reports in one part of the list.
 const PAGE: i64 = 50;
@@ -55,6 +56,42 @@ pub enum Level {
 /// The levels, for an AI.
 pub const LEVELS: &str = "`user`: a person gets a wrong result today, or a text that does not help them. `conflict`: two places can give different results today, or a text says a thing that is not true. `later`: nothing is wrong today, and it goes wrong only when somebody changes the code.";
 
+/// The level in the query string of the list.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum LevelFind {
+    User,
+    Conflict,
+    Later,
+    /// A checked report whose level is not known yet.
+    Unknown,
+}
+
+/// What a report waits for. It comes from the open tasks of the queue, and no table has it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Waits {
+    /// The first review.
+    First,
+    /// The second review, of another model.
+    Second,
+    /// The two reviews do not agree, so another model decides.
+    Decision,
+}
+
+impl Waits {
+    /// Its name in a query.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Second => "second",
+            Self::Decision => "decision",
+        }
+    }
+}
+
 /// The query string of the list. An absent or empty one is no filter.
 #[derive(Clone, Default, Deserialize, Serialize, TS)]
 #[ts(optional_fields = nullable)]
@@ -64,8 +101,12 @@ pub struct Find {
     pub rule: Option<String>,
     /// The first sentence of `Sum`.
     pub sentence: Option<String>,
-    /// With none: the open reports, which are right or have no review.
+    /// With none: the open reports, which are right or have no review. With none and `waits`: each verdict, because a wrong or a
+    /// closed report can have a review again.
     pub verdict: Option<Verdict>,
+    /// Only the checked reports of this level.
+    pub level: Option<LevelFind>,
+    pub waits: Option<Waits>,
     pub text: Option<String>,
     /// The part of the list: the first one is 1.
     pub page: Option<i64>,
@@ -78,7 +119,7 @@ pub struct Of {
     pub repository: Option<String>,
 }
 
-/// How many reports of one package, one sentence of a rule, one verdict and one level there are.
+/// How many reports there are with the same package, sentence of a rule, verdict, level and next step.
 #[derive(Debug, Serialize, TS)]
 pub struct Sum {
     pub repository: String,
@@ -88,6 +129,7 @@ pub struct Sum {
     pub sentence: String,
     pub verdict: Verdict,
     pub level: Option<Level>,
+    pub waits: Option<Waits>,
     #[ts(type = "number")]
     pub count: i64,
 }
@@ -106,6 +148,8 @@ pub struct ReportRow {
     pub verdict: Verdict,
     /// Only of a checked report. With none, it is not known yet: the next review gives it.
     pub level: Option<Level>,
+    /// With none, it is in no open task.
+    pub waits: Option<Waits>,
 }
 
 /// One part of the list, and the sums of all the reports that have the text of the search.
@@ -120,6 +164,16 @@ pub struct List {
     pub page_size: i64,
 }
 
+/// What one review says of a report.
+#[derive(Debug, Eq, PartialEq, Serialize, TS)]
+pub struct Review {
+    pub verdict: Verdict,
+    pub level: Option<Level>,
+    pub why: String,
+    /// The model that did it, when the queue still knows it.
+    pub model: Option<String>,
+}
+
 /// A report with all that repolice knows.
 #[derive(Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +184,8 @@ pub struct Finding {
     pub sentence: String,
     /// What the last review says.
     pub why: Option<String>,
+    /// The two reviews that do not agree, when it waits for a decision. If not, it is empty.
+    pub reviews: Vec<Review>,
     #[ts(type = "string")]
     pub found_at: DateTime<Utc>,
     #[ts(type = "string | null")]
@@ -140,22 +196,42 @@ fn filled(text: Option<&String>) -> Option<String> {
     text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
+/// What each report waits for, as two lists for a query: the numbers of the reports, and the names of the steps.
+async fn waiting(
+    database: &PgPool,
+    repository: Option<&String>,
+) -> Result<(Vec<i64>, Vec<&'static str>), Failure> {
+    let repositories = match filled(repository) {
+        Some(one) => vec![one],
+        None => checks::repositories(database).await?.into_iter().map(|(name, _)| name).collect(),
+    };
+    let mut all = vec![];
+    for repository in repositories {
+        all.extend(checks::waiting(database, &repository).await?);
+    }
+    Ok(all.into_iter().map(|(report, waits)| (report, waits.name())).unzip())
+}
+
 /// The sums of the reports that have `text`, of one repository or of all.
 pub async fn sums(
     database: &PgPool,
     repository: Option<&String>,
     text: Option<&String>,
 ) -> Result<Vec<Sum>, Failure> {
+    let (reports, steps) = waiting(database, repository).await?;
     let sums = sqlx::query_as!(
         Sum,
         r#"SELECT repository, package, rule, rtrim(split_part(sentence, '. ', 1), '.') AS "sentence!",
-                  state AS "verdict: Verdict", level AS "level: Level", count(*) AS "count!"
+                  state AS "verdict: Verdict", level AS "level: Level",
+                  ($4::TEXT[])[array_position($3::BIGINT[], id)] AS "waits: Waits", count(*) AS "count!"
              FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
-             GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"#,
+             GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 3, 4, 5, 6, 7"#,
         filled(repository),
         filled(text),
+        &reports,
+        &steps as &[&str],
     )
     .fetch_all(database)
     .await?;
@@ -166,15 +242,19 @@ pub async fn sums(
 /// checked reports are first, in the order of their level.
 pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
     let page = find.page.unwrap_or(1).clamp(1, 1_000_000);
+    let (reports, steps) = waiting(database, find.repository.as_ref()).await?;
     let rows = sqlx::query_as!(
         ReportRow,
-        r#"SELECT id, repository, package, rule, file, code, fact, state AS "verdict: Verdict", level AS "level: Level" FROM reports
+        r#"SELECT id, repository, package, rule, file, code, fact, state AS "verdict: Verdict", level AS "level: Level",
+                  ($12::TEXT[])[array_position($11::BIGINT[], id)] AS "waits: Waits" FROM reports
              WHERE ($1::TEXT IS NULL OR repository = $1)
                AND ($2::TEXT IS NULL OR position(lower($2) IN lower(concat_ws(' ', file, code, sentence, fact, why))) > 0)
                AND ($3::TEXT IS NULL OR package = $3)
                AND ($4::TEXT IS NULL OR rule = $4)
                AND ($5::TEXT IS NULL OR rtrim(split_part(sentence, '. ', 1), '.') = $5)
-               AND CASE WHEN $6::TEXT IS NULL THEN state IN ('initial', 'right') ELSE state = $6 END
+               AND CASE WHEN $6::TEXT IS NOT NULL THEN state = $6 ELSE $10::TEXT IS NOT NULL OR state IN ('initial', 'right') END
+               AND ($9::TEXT IS NULL OR (state = 'right' AND COALESCE(level, 'unknown') = $9))
+               AND ($10::TEXT IS NULL OR ($12::TEXT[])[array_position($11::BIGINT[], id)] = $10)
              WINDOW of_package AS (PARTITION BY repository, package)
              ORDER BY repository, count(*) FILTER (WHERE level = 'user') OVER of_package DESC,
                count(*) FILTER (WHERE level = 'conflict') OVER of_package DESC, count(*) FILTER (WHERE level = 'later') OVER of_package DESC,
@@ -189,6 +269,10 @@ pub async fn list(database: &PgPool, find: &Find) -> Result<List, Failure> {
         find.verdict as Option<Verdict>,
         PAGE,
         (page - 1) * PAGE,
+        find.level as Option<LevelFind>,
+        find.waits as Option<Waits>,
+        &reports,
+        &steps as &[&str],
     )
     .fetch_all(database)
     .await?;
@@ -205,7 +289,15 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
     )
     .fetch_optional(database)
     .await?;
-    Ok(found.map(|found| Finding {
+    let Some(found) = found else { return Ok(None) };
+    let waiting = checks::waiting(database, &found.repository).await?;
+    let waits = waiting.into_iter().find(|(report, _)| *report == id).map(|(_, waits)| waits);
+    let reviews = if waits == Some(Waits::Decision) {
+        checks::two_reviews(database, &found.repository, id).await?
+    } else {
+        vec![]
+    };
+    Ok(Some(Finding {
         row: ReportRow {
             id: found.id,
             repository: found.repository,
@@ -216,9 +308,11 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
             fact: found.fact,
             verdict: found.verdict,
             level: found.level,
+            waits,
         },
         sentence: found.sentence,
         why: found.why,
+        reviews,
         found_at: found.found_at,
         reviewed_at: found.reviewed_at,
     }))

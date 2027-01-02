@@ -129,7 +129,9 @@ components! {
         /// `need_look`: the checks that need a suspect look. No job waits for them.
         QueueProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, board: Board, look: Look, }
     "Job": JobProps { email: String, repositories: Vec<String>, job: Job, }
-    "Overview": OverviewProps { email: String, repositories: Vec<String>, sums: Vec<Sum>, of: Of, }
+    "Overview":
+        /// `need_look`: the checks that need a suspect look.
+        OverviewProps { email: String, repositories: Vec<String>, #[ts(type = "number")] need_look: i64, sums: Vec<Sum>, of: Of, }
     "Reports": ReportsProps { email: String, repositories: Vec<String>, list: List, find: Find, }
     "Report": ReportProps { email: String, repositories: Vec<String>, report: Finding, }
     "Activity": ActivityProps { email: String, repositories: Vec<String>, calls: Calls, find: CallFind, }
@@ -234,6 +236,14 @@ async fn repositories(server: &Server) -> Result<Vec<String>, Reply> {
     Ok(all.into_iter().map(|(name, _)| name).collect())
 }
 
+/// The names of the repositories, and how many checks of `repository` need a suspect look.
+async fn looks(server: &Server, repository: Option<&String>) -> Result<(Vec<String>, i64), Reply> {
+    let all = checks::repositories(&server.database).await?;
+    let need_look =
+        all.iter().find(|(name, _)| Some(name) == repository).map_or(0, |(_, need)| *need);
+    Ok((all.into_iter().map(|(name, _)| name).collect(), need_look))
+}
+
 /// A page is of one repository. With none, the person chooses one on the home.
 fn need(repository: Option<&String>) -> Result<(), Reply> {
     if repository.is_some_and(|name| !name.is_empty()) { Ok(()) } else { Err(redirect("/")) }
@@ -277,10 +287,7 @@ async fn queue(
     look: Look,
 ) -> Result<QueueProps, Reply> {
     need(look.queue.as_ref())?;
-    let all = checks::repositories(&server.database).await?;
-    let need = all.iter().find(|(name, _)| Some(name) == look.queue.as_ref());
-    let need_look = need.map_or(0, |(_, need)| *need);
-    let repositories = all.into_iter().map(|(name, _)| name).collect();
+    let (repositories, need_look) = looks(&server, look.queue.as_ref()).await?;
     let board = job_queue_board::board(&mut *server.database.acquire().await?, &look).await?;
     Ok(QueueProps { email: person.email, repositories, need_look, board, look })
 }
@@ -298,7 +305,7 @@ async fn job(
     Ok(JobProps { email: person.email, repositories: repositories(&server).await?, job })
 }
 
-/// `/overview`: where the reports are, and how many were right.
+/// `/overview`: what to correct, where the work is, where the reports are, and how many were right.
 async fn overview(
     WebApp(server): WebApp,
     person: Person,
@@ -307,9 +314,9 @@ async fn overview(
     of: Of,
 ) -> Result<OverviewProps, Reply> {
     need(of.repository.as_ref())?;
-    let repositories = repositories(&server).await?;
+    let (repositories, need_look) = looks(&server, of.repository.as_ref()).await?;
     let sums = reports::sums(&server.database, of.repository.as_ref(), None).await?;
-    Ok(OverviewProps { email: person.email, repositories, sums, of })
+    Ok(OverviewProps { email: person.email, repositories, need_look, sums, of })
 }
 
 /// `/reports`: the list of the reports.

@@ -70,10 +70,11 @@ function OverviewPage({
   capabilities,
   email,
   repositories,
+  needLook,
   sums,
   of,
 }: OverviewProps & { readonly capabilities: Capabilities<AppInertia | ModeCapability> }) {
-  useFresh("sums");
+  useFresh("sums", "needLook");
   const isDark = useIsDark(capabilities);
   return (
     <Shell
@@ -84,7 +85,7 @@ function OverviewPage({
       repositories={repositories}
       repository={of.repository}
     >
-      <Overview capabilities={capabilities} sums={sums} of={of} isDark={isDark} />
+      <Overview capabilities={capabilities} needLook={needLook} sums={sums} of={of} isDark={isDark} />
     </Shell>
   );
 }
