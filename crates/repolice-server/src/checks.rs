@@ -8,7 +8,7 @@
 //!
 //! | Job | What makes it | What its end does |
 //! | --- | --- | --- |
-//! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports, and the open reports become a `review` job |
+//! | `suspect`: the look that a check needs | `take`, when the check waits for it | Its places become initial reports, and the open reports that are in no `review` or `decide` job become a `review` job |
 //! | `hint`: one more look | `take`, for each model that asks and did not look | Its places become initial reports, which wait for the review after the `suspect` look. After that look, the new places have a review of their own |
 //! | `review` | The end of a look | The first one adds a second one, for another model, which does not show the first answer. When the two agree on a report, it is right, wrong or closed. The others become a `decide` job |
 //! | `decide` | The end of a second review | Each report is right, wrong or closed |
@@ -17,6 +17,9 @@
 //!
 //! A look is about what changed in the package after the last look of the same model at other code, with the same text of the rule.
 //! With no such look, it is about the full package. A model can read only the lines that changed, so a package that is quiet has full looks too.
+//!
+//! A push and a look stop no review. `take` gives a `review` or a `decide` task with the commit and the hashes that its check has then,
+//! and the answers before it stay. A task that an AI has during a push keeps its commit, and its answer counts.
 //!
 //! The server reads no code. Who pushes finds what changed, and the answer is checked only for its form.
 
@@ -153,7 +156,7 @@ pub enum Answer {
 /// The data of a job.
 #[derive(Deserialize, Serialize)]
 pub struct Task {
-    /// The commit that the AI reads.
+    /// The commit that the AI reads. `take` writes the newest one, with its hashes, in a `review` or a `decide` task.
     pub commit: String,
     #[serde(flatten)]
     pub check: Check,
@@ -240,6 +243,11 @@ async fn hold(db: &mut PgConnection, repository: &str) -> Result<(), Failure> {
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The check of this rule and this package, as it is now.
+async fn now(db: &mut PgConnection, repository: &str, old: &Check) -> Result<Option<Row>, Failure> {
+    Ok(rows(db, repository).await?.into_iter().find(|row| is_same_pair(&row.check, old)))
 }
 
 /// The checks of a repository.
@@ -343,7 +351,11 @@ pub async fn push(
     .execute(&mut *change)
     .await?;
     let is_gone = |old: &Check| !checks.iter().any(|check| is_same_pair(check, old));
-    remove_reviews(&mut change, repository, is_gone).await?;
+    let mut reviews = open_reviews(&mut change, repository).await?;
+    reviews.retain(|open| is_gone(&open.task.check));
+    // This leaves the tasks that an AI has.
+    let reviews: Vec<_> = reviews.iter().map(|open| open.id).collect();
+    job_queue::remove(&mut change, &reviews).await?;
     close_gone(&mut change, repository, commit, &rules, &packages).await?;
     change.commit().await?;
     Ok(changed.rows_affected() + quiet.rows_affected())
@@ -405,16 +417,9 @@ async fn failed(
     jobs.iter().map(Task::of).collect()
 }
 
-/// Removes the `review` and `decide` tasks that no AI has and whose check `is_old` names.
-async fn remove_reviews(
-    db: &mut PgConnection,
-    repository: &str,
-    is_old: impl Fn(&Check) -> bool,
-) -> Result<(), Failure> {
-    let mut tasks = open(db, repository, &[Kind::Review.name(), Kind::Decide.name()]).await?;
-    tasks.retain(|open| is_old(&open.task.check));
-    job_queue::remove(db, &tasks.iter().map(|open| open.id).collect::<Vec<_>>()).await?;
-    Ok(())
+/// The `review` and `decide` tasks that have no end.
+async fn open_reviews(db: &mut PgConnection, repository: &str) -> Result<Vec<Open>, Failure> {
+    open(db, repository, &[Kind::Review.name(), Kind::Decide.name()]).await
 }
 
 /// The next look of this model: a check that waits for its `suspect` look, or for a hint the check with the fewest looks. The checks
@@ -488,6 +493,12 @@ pub async fn take(
     let ticket = job.lock_token.ok_or("a job that was taken has no token")?;
     let kind = Kind::of(&job.name)?;
     task.model = Some(model.to_owned());
+    // The code can change while a review waits. With no row, the rule or the package is gone.
+    if !kind.is_look()
+        && let Some(row) = now(&mut change, repository, &task.check).await?
+    {
+        (task.commit, task.check) = (row.commit, row.check);
+    }
     job_queue::set_data(&mut change, &ticket, &serde_json::to_value(&task)?).await?;
     let reports = if task.base.is_some() {
         sqlx::query_as!(
@@ -627,9 +638,9 @@ pub async fn done(
 /// Saves the places of a look as reports, and adds a review when it is time. `false`: the look does not count, because it is not
 /// about the code that the check has now, or it is about a change and a full look is due.
 ///
-/// A `suspect` look adds a review of all the open reports of the rule and the package, also those of hints: this is how a report closes
-/// after a change of the code or a judgement. It takes the place of an older review that waits. After it, only the new places of a
-/// look have a review.
+/// A `suspect` look adds a review of the open reports of the rule and the package, also those of hints: this is how a report closes
+/// after a change of the code or a judgement. After it, only the new places of a look have a review. A report that is in an open
+/// `review` or `decide` task stays there, and is in no second one.
 async fn looked(
     db: &mut PgConnection,
     job: &Job,
@@ -639,10 +650,7 @@ async fn looked(
     let repository = &*job.queue;
     let Check { rule, package, .. } = &task.check;
     let (found, new) = save(db, repository, &task.check, places).await?;
-    let mut rows = rows(db, repository).await?.into_iter();
-    let Some(row) = rows.find(|row| is_same_pair(&row.check, &task.check)) else {
-        return Ok(false);
-    };
+    let Some(row) = now(db, repository, &task.check).await? else { return Ok(false) };
     let counts = row.check == task.check && !(row.is_full && task.base.is_some());
     let moves = counts && Kind::of(&job.name)? == Kind::Suspect && row.suspected_by.is_none();
     if counts {
@@ -672,8 +680,7 @@ async fn looked(
         .execute(&mut *db)
         .await?;
     }
-    let reports = if moves {
-        remove_reviews(db, repository, |old| is_same_pair(old, &task.check)).await?;
+    let mut reports = if moves {
         sqlx::query_scalar!(
             "SELECT id FROM reports
                WHERE repository = $1 AND rule = $2 AND package = $3 AND (state IN ('initial', 'right') OR found_again)
@@ -689,6 +696,8 @@ async fn looked(
     } else {
         vec![]
     };
+    let reviews = open_reviews(db, repository).await?;
+    reports.retain(|report| !reviews.iter().any(|open| open.task.reports.contains(report)));
     if !reports.is_empty() {
         let (commit, check) = (row.commit, row.check);
         let review = Task {
@@ -765,6 +774,8 @@ async fn save(
 
 /// Saves what a review says. The first one adds a second one. The second one saves the verdicts on which the two agree, and adds a
 /// `decide` task for the other reports. `false`: a newer review has the same reports, so this answer stays only in its job.
+/// This is rare: the two hours of the last attempt ended, so the task was not open, a look put its reports in a new review, and then
+/// the answer came, before a `take` closed the task.
 async fn reviewed(
     db: &mut PgConnection,
     job: &Job,

@@ -309,13 +309,49 @@ async fn two_different_models_do_the_two_reviews(database: PgPool) {
     fail(&database, &task.ticket, "no access").await.unwrap().unwrap();
     assert!(next(&database, Some(Kind::Review)).await.is_none());
 
-    // A suspect look at new code puts a new review in its place, and each model can do this one.
+    // A push and a suspect look do not stop it. It is about the new code now, and it ends the report.
     push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
     looked(&database, vec![]).await;
-    let first = next(&database, Some(Kind::Review)).await.unwrap();
-    assert_eq!(first.task.commit, "c2");
-    agree(&database, &first, vec![right()]).await;
+    assert!(next(&database, Some(Kind::Review)).await.is_none());
+    let task = second(&database).await.unwrap();
+    assert_eq!((&*task.task.commit, &*task.task.check.rule_hash), ("c2", "no-panic-2"));
+    assert!(told(SHOP, &task).unwrap().contains("c2"));
+    answer(&database, &task, Answer::Outcomes(vec![right()])).await.unwrap();
     assert_eq!(checked(&database, SHOP, None).await.unwrap().0.len(), 1);
+    let hash: String =
+        sqlx::query_scalar("SELECT rule_hash FROM reports").fetch_one(&database).await.unwrap();
+    assert_eq!(hash, "no-panic-2");
+    assert!(next(&database, None).await.is_none());
+}
+
+#[sqlx::test]
+async fn two_reviews_of_different_code_that_do_not_agree_have_a_decide_task(database: PgPool) {
+    tables(&database).await;
+    let list = |hash| [check("no-panic", "crates/list", hash)];
+    push(&database, SHOP, "c1", &list("1")).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    let first = next(&database, None).await.unwrap();
+    // The push comes while the first review runs. It keeps its commit, and its answer counts.
+    push(&database, SHOP, "c2", &list("2")).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    assert_eq!(first.task.commit, "c1");
+    let said = answer(&database, &first, Answer::Outcomes(vec![right()])).await.unwrap();
+    assert_eq!(said, "Saved.");
+    let second = second(&database).await.unwrap();
+    assert_eq!(second.task.commit, "c2");
+    let closed = Outcome::Closed("It has a check now.".to_owned());
+    answer(&database, &second, Answer::Outcomes(vec![closed.clone()])).await.unwrap();
+
+    push(&database, SHOP, "c3", &list("3")).await.unwrap();
+    looked(&database, vec![]).await;
+    let decide = next(&database, None).await.unwrap();
+    assert_eq!((decide.kind, &*decide.task.commit), (Kind::Decide, "c3"));
+    assert_eq!(decide.task.check, list("3")[0]);
+    assert_eq!(decide.task.before, [[right()], [closed.clone()]]);
+    answer(&database, &decide, Answer::Outcomes(vec![closed])).await.unwrap();
+    let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
+    assert_eq!((open.len(), waiting), (0, 0));
+    assert!(next(&database, None).await.is_none());
 }
 
 #[test]
@@ -349,8 +385,9 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
     agree(&database, &review, vec![right(), wrong()]).await;
 
     // The wrong one does not come back: the rule is the same. The right one has a review again, also when nobody found it.
-    assert_eq!(files(&reviewed("p2", &["b.rs"]).await.unwrap()), ["a.rs"]);
-    // Nobody did this review. The next one takes its place.
+    let review = reviewed("p2", &["b.rs"]).await.unwrap();
+    assert_eq!(files(&review), ["a.rs"]);
+    agree(&database, &review, vec![right()]).await;
     let review = reviewed("p3", &["c.rs"]).await.unwrap();
     assert_eq!(files(&review), ["a.rs", "c.rs"]);
     assert_eq!((&*review.reports[0].state, &*review.reports[1].state), ("right", "initial"));
@@ -366,24 +403,35 @@ async fn only_a_new_review_closes_a_report(database: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_new_review_takes_the_place_of_one_that_waits(database: PgPool) {
+async fn a_look_adds_a_review_only_for_the_reports_that_are_in_none(database: PgPool) {
     tables(&database).await;
     let list = |hash| [check("no-panic", "crates/list", hash)];
     push(&database, SHOP, "c1", &list("1")).await.unwrap();
     looked(&database, vec![place("a.rs")]).await;
-    // The review waits, and the package changes. Nobody knows when a model looks at the new code, so the review stays.
+    // The review waits, the package changes, and a look ends.
     push(&database, SHOP, "c2", &list("2")).await.unwrap();
-    let states = || sqlx::query_scalar("SELECT data->>'commit' FROM jobs WHERE name = 'review'");
-    let waiting: Vec<String> = states().fetch_all(&database).await.unwrap();
-    assert_eq!(waiting, ["c1"]);
-    looked(&database, vec![place("b.rs")]).await;
-    let review = next(&database, None).await.unwrap();
-    assert_eq!((&*review.task.commit, files(&review)), ("c2", vec!["a.rs", "b.rs"]));
+    looked(&database, vec![place("a.rs"), place("b.rs")]).await;
+    let (one, two) = (next(&database, None).await.unwrap(), next(&database, None).await.unwrap());
+    assert_eq!((&*one.task.commit, files(&one)), ("c2", vec!["a.rs"]));
+    assert_eq!((&*two.task.commit, files(&two)), ("c2", vec!["b.rs"]));
     assert!(next(&database, None).await.is_none());
 
-    // An AI gives it back.
-    fail(&database, &review.ticket, "no access").await.unwrap().unwrap();
-    assert!(next(&database, Some(Kind::Review)).await.is_some());
+    // The same while the two run.
+    push(&database, SHOP, "c3", &list("3")).await.unwrap();
+    looked(&database, vec![place("b.rs"), place("c.rs")]).await;
+    let three = next(&database, None).await.unwrap();
+    assert_eq!((&*three.task.commit, files(&three)), ("c3", vec!["c.rs"]));
+    assert!(next(&database, None).await.is_none());
+
+    // An AI gives one back. The next AI reads the newest code.
+    fail(&database, &one.ticket, "no access").await.unwrap().unwrap();
+    let one = next(&database, Some(Kind::Review)).await.unwrap();
+    assert_eq!((&*one.task.commit, files(&one)), ("c3", vec!["a.rs"]));
+    for review in [&one, &two, &three] {
+        agree(&database, review, vec![right()]).await;
+    }
+    assert_eq!(checked(&database, SHOP, None).await.unwrap().0.len(), 3);
+    assert!(next(&database, None).await.is_none());
 }
 
 #[sqlx::test]
@@ -687,23 +735,31 @@ async fn the_verdicts_of_an_old_review_count(database: PgPool) {
     answer(&database, &other, found(vec![place("c.rs")])).await.unwrap();
     looked(&database, vec![]).await;
     let first = next(&database, None).await.unwrap();
-    assert_eq!(files(&first), ["a.rs", "b.rs", "c.rs"]);
+    assert_eq!(files(&first), ["a.rs", "c.rs"]);
 
-    // Now a newer review has the report of the strong model.
+    // The strong model still has the other report, and its answer counts.
     let said = answer(&database, &decide, Answer::Outcomes(vec![right()])).await.unwrap();
-    assert!(said.contains("a newer review has the same reports"), "{said}");
-    assert_eq!(checked(&database, SHOP, None).await.unwrap().1, 1);
+    assert_eq!(said, "Saved.");
+    let (open, waiting) = checked(&database, SHOP, None).await.unwrap();
+    assert_eq!((open.len(), waiting), (2, 0));
 }
 
 #[sqlx::test]
-async fn an_old_review_does_not_change_a_newer_verdict(database: PgPool) {
+async fn a_review_that_lost_its_last_attempt_does_not_change_a_newer_one(database: PgPool) {
     tables(&database).await;
     let second = second_review(&database).await;
     push(&database, SHOP, "c2", &[check("no-panic", "crates/list", "2")]).await.unwrap();
-    looked(&database, vec![]).await;
+    let look = look(&database, ONE).await.unwrap();
+    let lost = "UPDATE jobs SET attempts = most_attempts, locked_until = now() - INTERVAL '1 second' WHERE lock_token = $1";
+    sqlx::query(lost).bind(&second.ticket).execute(&database).await.unwrap();
+    answer(&database, &look, found(vec![])).await.unwrap();
+    // The answer comes before a `take` closes the task.
+    let outcomes = Answer::Outcomes(vec![right(), right(), wrong()]);
+    let said = answer(&database, &second, outcomes).await.unwrap();
+    assert!(said.contains("a newer review has the same reports"), "{said}");
     let review = next(&database, None).await.unwrap();
+    assert_eq!(files(&review), ["a.rs", "b.rs", "c.rs"]);
     agree(&database, &review, vec![Outcome::Closed("It is gone.".to_owned()); 3]).await;
-    answer(&database, &second, Answer::Outcomes(vec![right(), right(), wrong()])).await.unwrap();
     assert_eq!(checked(&database, SHOP, None).await.unwrap().0.len(), 0);
     assert!(next(&database, None).await.is_none());
 }
@@ -939,7 +995,7 @@ async fn the_suspect_jobs_of_before_become_checks(database: PgPool) {
     let quiet = look(&database, ONE).await.unwrap();
     assert_eq!((&*quiet.task.check.package, quiet.task.base), ("quiet", None));
     assert!(look(&database, ONE).await.is_none());
-    // The package changes. The closed report of the review that waited is in the new one.
+    // The package changes. The review that waited stays, with its closed report, and is about the new code.
     push(&database, SHOP, "c3", &[check("no-panic", "changed", "1")]).await.unwrap();
     looked(&database, vec![]).await;
     let review = next(&database, Some(Kind::Review)).await.unwrap();
@@ -947,6 +1003,7 @@ async fn the_suspect_jobs_of_before_become_checks(database: PgPool) {
         (review.task.reports.clone(), next(&database, Some(Kind::Review)).await.is_none()),
         (vec![report], true)
     );
+    assert_eq!(review.task.commit, "c3");
 }
 
 #[sqlx::test]
