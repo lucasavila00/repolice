@@ -24,8 +24,14 @@ The packages are the members of a workspace of cargo, of pnpm, or of the two.
 1. Write `repolice.json` at the root of the repository. It names the workspaces, and the packages that no rule looks at:
 
    ```json
-   { "workspaces": ["Cargo.toml", "package.json"], "exclude": ["examples/old"] }
+   {
+     "workspaces": ["Cargo.toml", "package.json"],
+     "exclude": ["examples/old"],
+     "work-groups": { "small": ["crates/shop-tax", "crates/shop-units"] }
+   }
    ```
+
+   Each rule has one task for each package, so a small package costs too much. `work-groups` puts small packages in one task. `repolice lint` says which ones are too small. The open reports of a package go with it into its group. They close when it leaves the group, or when the group gets another name.
 
 2. Write each rule in its own file, `repolice/rules/<name>.md`: its goal, the questions that an agent answers about the package before it searches, what breaks the rule, and what does not. **[Write a rule](docs/writing-rules.md)** says how, and why agents give weak answers to a naive rule.
 

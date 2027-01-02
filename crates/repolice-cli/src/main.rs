@@ -14,6 +14,7 @@
 //!
 //! | Command | What it does |
 //! | --- | --- |
+//! | `repolice lint` | It says what in `repolice.json` wastes work, such as a package that is too small for a task of its own. It sends nothing. With a warning, it fails |
 //! | `repolice push --full-after-hours <hours> <url>` | It sends each rule and package of the last commit, with their hashes of git, and prints how many need a new look. A package that did not change for these hours gets a full look after the look at its changes. The number has no default, because each full look costs money |
 //!
 //! It refuses a rule or a package with changes that are not in a commit, and a commit that no remote has.
@@ -25,13 +26,17 @@ use std::time::Duration;
 use repolice_core::Push;
 use repolice_git::Repo;
 
-const USAGE: &str = "Use this command: repolice push --full-after-hours <hours> <url>. The MCP tool push of the server gives the URL. A package \
+/// A package or a group with fewer lines is no good unit of work: the prompt and the rule cost more than its code.
+const FEWEST_LINES: usize = 1500;
+
+const USAGE: &str = "Use one of these commands: repolice lint, or repolice push --full-after-hours <hours> <url>. The MCP tool push of the server gives the URL. A package \
      that did not change for these hours gets a look at all its code, after the look at its changes.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
+        ["lint"] => lint(),
         ["push", "--full-after-hours", hours, url] => match hours.parse() {
             Ok(hours) => push(hours, url),
             Err(_) => Err(format!("{hours} is not a number of hours. {USAGE}")),
@@ -44,6 +49,28 @@ fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Says what in `repolice.json` wastes work.
+fn lint() -> Result<(), String> {
+    let repo = Repo::open(Path::new("."))?;
+    let sizes = repo.sizes()?;
+    let small: Vec<_> = sizes.iter().filter(|(_, lines)| *lines < FEWEST_LINES).collect();
+    for (name, lines) in &small {
+        println!(
+            "waste-of-work: {name} has {lines} lines, and a task needs {FEWEST_LINES} or more. Put it in a group of `work-groups` \
+             in repolice.json with other small packages, or exclude it."
+        );
+    }
+    println!(
+        "A full check has {} looks, at {} packages and groups.",
+        repo.pairs()?.len(),
+        sizes.len()
+    );
+    match small.len() {
+        0 => Ok(()),
+        count => Err(format!("Warnings: {count}.")),
     }
 }
 

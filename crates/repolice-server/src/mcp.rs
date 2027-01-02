@@ -1,6 +1,7 @@
 //! The MCP server, `/mcp`: how an AI uses the queue. Each call stands alone: there is no session, and `oauth.rs` gives the
 //! person of its token.
 
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use axum::http::request::Parts;
@@ -97,7 +98,7 @@ struct TakeInput {
 struct ReportsInput {
     /// The repository on GitHub: `<owner>/<name>`.
     repository: String,
-    /// The package whose reports you want: its folder in the repository. With none: the number of reports of each package.
+    /// The package whose reports you want: its folder in the repository, or `group:<name>` for a group of packages. With none: the number of reports of each package.
     package: Option<String>,
     /// The part of the reports of the package. The first one is 1, and the answer says if there is a next one.
     page: Option<usize>,
@@ -441,11 +442,20 @@ fn folder(ticket: &str) -> String {
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
     let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports, .. } = task;
-    let Check { rule, package, .. } = check;
+    let Check { rule, package, folders, .. } = check;
+    let folders = if folders.is_empty() { from_ref(package) } else { folders };
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
-         Rule: repolice/rules/{rule}.md\nPackage: {package}\n\n"
+         Rule: repolice/rules/{rule}.md\nPackage: {package}\n"
     );
+    if let [first, _, ..] = folders {
+        text += &format!(
+            "Packages of the group: {}\n\nThis task is about a group of small packages. Do each step for each of them, and give one answer. \
+             Each `file` is a path from the root of the repository, such as `{first}/src/lib.rs`.\n",
+            folders.join(", ")
+        );
+    }
+    text += "\n";
     text += &format!(include_str!("../prompts/files.md"), commit = commit, folder = folder(ticket));
     if kind.is_look() {
         if let Some(base) = base {
@@ -453,14 +463,17 @@ pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
             let known =
                 serde_json::to_string_pretty(&reports.iter().map(place).collect::<Vec<_>>())?;
             text += &format!(
-                "Before: {base}\nDifference: git diff {base} {commit} -- {package}\nOpen reports:\n{known}\n\n{}",
+                "Before: {base}\nDifference: git diff {base} {commit} -- {}\nOpen reports:\n{known}\n\n{}",
+                folders.join(" "),
                 include_str!("../prompts/difference.md"),
             );
         }
         return Ok(format!("{text}\n{}", include_str!("../prompts/suspect.md")));
     }
     let reports = serde_json::to_string_pretty(reports)?;
-    text += &format!("Judgements: {package}/repolice-judgements.md\nReports:\n{reports}\n");
+    let judgements: Vec<_> =
+        folders.iter().map(|folder| format!("{folder}/repolice-judgements.md")).collect();
+    text += &format!("Judgements: {}\nReports:\n{reports}\n", judgements.join(", "));
     if *kind == Kind::Decide {
         let before = serde_json::to_string_pretty(before)?;
         text += &format!("The two reviews:\n{before}\n\n{}", include_str!("../prompts/decide.md"));

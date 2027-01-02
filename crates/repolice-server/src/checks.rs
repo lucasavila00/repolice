@@ -28,6 +28,7 @@
 
 use std::fmt::Display;
 use std::mem::discriminant;
+use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -37,6 +38,7 @@ use repolice_core::{Check, Checks, Push};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::answer::Failure;
@@ -92,7 +94,7 @@ impl Kind {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Place {
-    /// The path of the file, from the folder of the package.
+    /// The path of the file, from the folder of the package. Of a group of packages: from the root of the repository.
     pub file: String,
     /// The whole line of the file.
     pub code: String,
@@ -338,8 +340,9 @@ async fn now(db: &mut PgConnection, repository: &str, old: &Check) -> Result<Opt
 /// The checks of a repository.
 async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failure> {
     let rows = sqlx::query!(
-        "SELECT commit, rule, package, rule_hash, package_hash, changed_at, suspected_by, hinted_by, is_full
-           FROM checks WHERE repository = $1 ORDER BY rule, package",
+        r#"SELECT commit, rule, package, rule_hash, package_hash, folders AS "folders: Json<Vec<String>>", changed_at, suspected_by,
+               hinted_by, is_full
+           FROM checks WHERE repository = $1 ORDER BY rule, package"#,
         repository,
     )
     .fetch_all(db)
@@ -351,6 +354,7 @@ async fn rows(db: &mut PgConnection, repository: &str) -> Result<Vec<Row>, Failu
             package: row.package,
             rule_hash: row.rule_hash,
             package_hash: row.package_hash,
+            folders: row.folders.0,
         },
         changed_at: row.changed_at,
         suspected_by: row.suspected_by,
@@ -401,17 +405,19 @@ pub async fn push(
     let mut change = database.begin().await?;
     hold(&mut change, repository).await?;
     let changed = sqlx::query!(
-        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash)
-           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[])
+        "INSERT INTO checks AS old (repository, commit, rule, package, rule_hash, package_hash, folders)
+           SELECT $1, $2, * FROM UNNEST($3::TEXT[], $4::TEXT[], $5::TEXT[], $6::TEXT[], $7::JSONB[])
            ON CONFLICT (repository, rule, package) DO UPDATE SET rule_hash = excluded.rule_hash, package_hash = excluded.package_hash,
+               folders = excluded.folders,
                changed_at = now(), suspected_by = DEFAULT, hinted_by = DEFAULT, had_difference = DEFAULT, is_full = DEFAULT
-             WHERE (old.rule_hash, old.package_hash) <> (excluded.rule_hash, excluded.package_hash)",
+             WHERE (old.rule_hash, old.package_hash, old.folders) <> (excluded.rule_hash, excluded.package_hash, excluded.folders)",
         repository,
         commit,
         &rules,
         &packages,
         &texts(|check| &check.rule_hash),
         &texts(|check| &check.package_hash),
+        &checks.iter().map(|check| json!(check.folders)).collect::<Vec<_>>(),
     )
     .execute(&mut *change)
     .await?;
@@ -441,9 +447,33 @@ pub async fn push(
     // This leaves the tasks that an AI has.
     let reviews: Vec<_> = reviews.iter().map(|open| open.id).collect();
     job_queue::remove(&mut change, &reviews).await?;
+    move_to_groups(&mut change, repository, checks).await?;
     close_gone(&mut change, repository, commit, &rules, &packages).await?;
     change.commit().await?;
     Ok(changed.rows_affected() + quiet.rows_affected())
+}
+
+/// The reports of a package that is in a group now are reports of the group. Its first look is a full one, so they have a review again.
+async fn move_to_groups(
+    db: &mut PgConnection,
+    repository: &str,
+    checks: &[Check],
+) -> Result<(), Failure> {
+    for Check { rule, package, folders, .. } in
+        checks.iter().filter(|check| !check.folders.is_empty())
+    {
+        sqlx::query!(
+            "UPDATE reports SET package = $3, file = concat(package, '/', file)
+               WHERE repository = $1 AND rule = $2 AND package = ANY($4)",
+            repository,
+            rule,
+            package,
+            folders,
+        )
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Closes the open reports of each rule and package that is not one of these, which are all those of the commit.
@@ -459,7 +489,7 @@ async fn close_gone(
            WHERE repository = $1 AND state IN ('initial', 'right')
              AND (rule, package) NOT IN (SELECT * FROM UNNEST($3::TEXT[], $4::TEXT[]))",
         repository,
-        format!("The package or the rule is not in the repository at the commit {commit}."),
+        format!("repolice does not look at this package with this rule at the commit {commit}."),
         rules,
         packages,
     )
@@ -578,9 +608,13 @@ async fn look(
     let base = if is_full {
         None
     } else {
-        let Check { rule, package, rule_hash, .. } = &check;
-        let same =
+        let Check { rule, package, rule_hash, folders, .. } = &check;
+        let mut same =
             json!({ "rule": rule, "package": package, "rule_hash": rule_hash, "model": model });
+        // A look at a group that had not all these packages is no look before this one.
+        if !folders.is_empty() {
+            same["folders"] = json!(folders);
+        }
         let before = job_queue::completed(db, repository, &LOOKS, &same).await?;
         let before = before.iter().map(Task::of).collect::<Result<Vec<_>, _>>()?;
         // A model that gave a hint at these hashes and then does the `suspect` look reads the same change again, and not an empty one.
@@ -1089,9 +1123,19 @@ fn check(kind: Kind, task: &Task, answer: &Answer) -> Result<(), String> {
                     "`touched` has {number}, and no report of `Open reports` in your task has this number."
                 ));
             }
-            places
-                .iter()
-                .try_for_each(|place| filled(&[&place.file, &place.code, &place.rule, &place.fact]))
+            places.iter().try_for_each(|place| {
+                filled(&[&place.file, &place.code, &place.rule, &place.fact])
+            })?;
+            let folders = &task.check.folders;
+            let is_in =
+                |file: &str| folders.iter().any(|folder| Path::new(file).starts_with(folder));
+            match places.iter().find(|place| !folders.is_empty() && !is_in(&place.file)) {
+                Some(Place { file, .. }) => Err(format!(
+                    "`{file}` is in no package of the group. Write the path from the root of the repository, such as `{}/src/lib.rs`.",
+                    folders[0]
+                )),
+                None => Ok(()),
+            }
         }
         (true, Answer::Outcomes(_)) => Err("A suspect or a hint task needs `found`.".to_owned()),
         (false, Answer::Outcomes(outcomes)) => {

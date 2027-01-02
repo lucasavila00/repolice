@@ -14,13 +14,15 @@
 //! | --- | --- |
 //! | `open` | It finds the packages of the checkout at a folder |
 //! | `checks` | It gives each rule and package of the last commit, with their hashes of git |
+//! | `pairs` | It gives each rule and package, or group of packages |
+//! | `sizes` | It gives each package or group, with its number of lines |
 //! | `check_pushed` | It stops when no remote has the last commit: who does a check must be able to read it |
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use repolice_core::{Check, Checks, Config, Package, Pair, Workspace};
+use repolice_core::{Check, Checks, Config, Package, Pair, Unit, Workspace};
 use serde::Deserialize;
 
 const RULES: &str = "repolice/rules";
@@ -28,7 +30,7 @@ const RULES: &str = "repolice/rules";
 /// A git repository with a `repolice.json`.
 pub struct Repo {
     root: PathBuf,
-    packages: Vec<Package>,
+    units: Vec<Unit>,
 }
 
 /// The answer of `cargo metadata`, only what repolice reads.
@@ -60,7 +62,7 @@ impl Repo {
         for workspace in &config.workspaces {
             members.extend(workspace_members(&root, *workspace)?);
         }
-        Ok(Self { packages: config.packages(members)?, root })
+        Ok(Self { units: config.units(members)?, root })
     }
 
     /// All the checks of the last commit.
@@ -73,12 +75,35 @@ impl Repo {
 
     /// A pair with the hashes that git has for it in the last commit.
     fn check(&self, pair: &Pair) -> Result<Check, String> {
+        let Unit { name, folders } = &pair.package;
+        let hashes: Vec<_> =
+            folders.iter().map(|folder| self.hash(&folder.0)).collect::<Result<_, _>>()?;
         Ok(Check {
             rule: pair.rule.clone(),
-            package: pair.package.0.clone(),
+            package: name.clone(),
             rule_hash: self.hash(&rule_path(pair))?,
-            package_hash: self.hash(&pair.package.0)?,
+            package_hash: hashes.join(" "),
+            folders: if folders.len() > 1 {
+                folders.iter().map(|folder| folder.0.clone()).collect()
+            } else {
+                vec![]
+            },
         })
+    }
+
+    /// Each package or group, and how many lines its files have: those that git knows and that are text.
+    pub fn sizes(&self) -> Result<Vec<(String, usize)>, String> {
+        let size = |unit: &Unit| {
+            let mut args = vec!["ls-files", "-z", "--"];
+            args.extend(unit.folders.iter().map(|folder| folder.0.as_str()));
+            let files = self.git(&args)?;
+            // A link or a file that is deleted here has no text.
+            let texts = files
+                .split_terminator('\0')
+                .filter_map(|file| fs::read_to_string(self.root.join(file)).ok());
+            Ok((unit.name.clone(), texts.map(|text| text.lines().count()).sum()))
+        };
+        self.units.iter().map(size).collect()
     }
 
     /// Stops when no branch of a remote has the last commit.
@@ -92,7 +117,7 @@ impl Repo {
     }
 
     /// Each pair, in the order of the packages and then of the rules.
-    fn pairs(&self) -> Result<Vec<Pair>, String> {
+    pub fn pairs(&self) -> Result<Vec<Pair>, String> {
         let files = self.git(&["ls-tree", "-z", "--name-only", &format!("HEAD:{RULES}")])?;
         let mut rules = Vec::new();
         for file in files.split_terminator('\0') {
@@ -101,19 +126,21 @@ impl Repo {
                 .ok_or(format!("{RULES}/{file} is not a rule: a rule is a .md file."))?;
             rules.push(rule);
         }
-        let of_package = |package: &Package| {
+        let of_package = |package: &Unit| {
             let pairs = rules
                 .iter()
                 .map(|rule| Pair { package: package.clone(), rule: (*rule).to_owned() });
             pairs.collect::<Vec<_>>()
         };
-        Ok(self.packages.iter().flat_map(of_package).collect())
+        Ok(self.units.iter().flat_map(of_package).collect())
     }
 
     /// Stops when the rules or the packages are not as in the last commit: the hashes are those of git.
     fn check_committed(&self) -> Result<(), String> {
         let mut args = vec!["status", "--porcelain", "--", RULES];
-        args.extend(self.packages.iter().map(|package| package.0.as_str()));
+        args.extend(
+            self.units.iter().flat_map(|unit| &unit.folders).map(|folder| folder.0.as_str()),
+        );
         match self.git(&args)?.trim_end() {
             "" => Ok(()),
             changes => Err(format!(

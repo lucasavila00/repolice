@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT commit, rule, package, rule_hash, package_hash, changed_at, suspected_by, hinted_by, is_full\n           FROM checks WHERE repository = $1 ORDER BY rule, package",
+  "query": "SELECT commit, rule, package, rule_hash, package_hash, folders AS \"folders: Json<Vec<String>>\", changed_at, suspected_by,\n               hinted_by, is_full\n           FROM checks WHERE repository = $1 ORDER BY rule, package",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "folders: Json<Vec<String>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "folders"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "changed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "suspected_by",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "hinted_by",
         "type_info": "TextArray",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "is_full",
         "type_info": "Bool",
         "origin": {
@@ -115,10 +126,11 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false
     ]
   },
-  "hash": "8f982c7d0b85f5d69eb0a5cd0201f909a56a0e0398c4d99afc28951139990a16"
+  "hash": "37533dc62661bc77831e6a2aefcc02da37828279228cd6a5de76a88dcf1d1769"
 }

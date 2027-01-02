@@ -13,17 +13,38 @@ impl Display for Package {
     }
 }
 
-/// A rule and a package. Its text is `<path of the package>/<name of the rule>`.
+/// The start of the name of a group of packages.
+pub(crate) const GROUP: &str = "group:";
+
+/// What one task looks at: a package, or a group of small ones.
+#[derive(Clone)]
+pub struct Unit {
+    /// The path of the package, or `group:` and the name of the group.
+    pub name: String,
+    /// The packages.
+    pub folders: Vec<Package>,
+}
+
+/// The path of a file from the root of the repository. `package` is the name of a unit. A file of a group has this path already.
+pub fn path_of(package: &str, file: &str) -> String {
+    if package == "." || package.starts_with(GROUP) {
+        file.to_owned()
+    } else {
+        format!("{package}/{file}")
+    }
+}
+
+/// A rule and a unit. Its text is `<path of the package>/<name of the rule>`.
 pub struct Pair {
-    /// The package.
-    pub package: Package,
+    /// The package, or the group.
+    pub package: Unit,
     /// The name of the file of the rule, with no `.md`.
     pub rule: String,
 }
 
 impl Display for Pair {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.package, self.rule)
+        write!(f, "{}/{}", self.package.name, self.rule)
     }
 }
 
@@ -33,12 +54,15 @@ impl Display for Pair {
 pub struct Check {
     /// The name of the rule: that of its file in `repolice/rules`, with no `.md`.
     pub rule: String,
-    /// The path of the package.
+    /// The path of the package, or the name of a group of packages.
     pub package: String,
     /// The hash of the file of the rule.
     pub rule_hash: String,
-    /// The hash of the folder of the package.
+    /// The hash of the folder of the package. Of a group, those of all its packages.
     pub package_hash: String,
+    /// Only of a group: the paths of its packages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
 }
 
 /// The checks of a commit.

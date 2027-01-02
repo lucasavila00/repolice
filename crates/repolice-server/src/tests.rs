@@ -46,6 +46,7 @@ fn check(rule: &str, package: &str, hash: &str) -> Check {
         package: package.to_owned(),
         rule_hash: format!("{rule}-{hash}"),
         package_hash: format!("{package}-1"),
+        folders: vec![],
     }
 }
 
@@ -1310,6 +1311,49 @@ async fn a_quiet_package_has_one_full_check_after_its_changes(database: PgPool) 
     agree(&database, &review, vec![right()]).await;
     hours_pass().await;
     assert_eq!(push(&database, SHOP, "c3", &checks).await.unwrap(), 0);
+}
+
+#[sqlx::test]
+async fn one_task_looks_at_a_group_of_packages(database: PgPool) {
+    tables(&database).await;
+    push(&database, SHOP, "c1", &[check("no-panic", "crates/list", "1")]).await.unwrap();
+    looked(&database, vec![place("a.rs")]).await;
+    let review = next(&database, None).await.unwrap();
+    agree(&database, &review, vec![right()]).await;
+
+    // The reports of a package go with it into its group, which has a full look.
+    let group = |packages: &[&str]| {
+        let folders = packages.iter().map(|one| (*one).to_owned()).collect();
+        Check { folders, package_hash: packages.join(" "), ..check("no-panic", "group:small", "1") }
+    };
+    let two = group(&["crates/list", "crates/text"]);
+    assert_eq!(push(&database, SHOP, "c2", from_ref(&two)).await.unwrap(), 1);
+    assert_eq!(right_files(&database).await, ["crates/list/a.rs"]);
+    let task = look(&database, ONE).await.unwrap();
+    assert_eq!(task.task.base, None);
+    let text = told(SHOP, &task).unwrap();
+    assert!(text.contains("Packages of the group: crates/list, crates/text\n"), "{text}");
+    let refused = answer(&database, &task, found(vec![place("a.rs")])).await.unwrap_err();
+    assert!(refused.contains("`crates/list/src/lib.rs`"), "{refused}");
+    let places = vec![place("crates/list/a.rs"), place("crates/text/b.rs")];
+    answer(&database, &task, found(places)).await.unwrap();
+    let review = next(&database, None).await.unwrap();
+    assert_eq!(files(&review), ["crates/text/b.rs"]);
+    let text = told(SHOP, &review).unwrap();
+    let judgements = "crates/list/repolice-judgements.md, crates/text/repolice-judgements.md";
+    assert!(text.contains(judgements), "{text}");
+    agree(&database, &review, vec![right()]).await;
+
+    // A look at a change is about all the folders. A new package in the group needs a full one.
+    let changed = Check { package_hash: "new".to_owned(), ..two };
+    push(&database, SHOP, "c3", &[changed]).await.unwrap();
+    let task = look(&database, ONE).await.unwrap();
+    let text = told(SHOP, &task).unwrap();
+    assert!(text.contains("git diff c2 c3 -- crates/list crates/text\n"), "{text}");
+    answer(&database, &task, found(vec![])).await.unwrap();
+    let three = group(&["crates/list", "crates/math", "crates/text"]);
+    push(&database, SHOP, "c4", &[three]).await.unwrap();
+    assert_eq!(look(&database, ONE).await.unwrap().task.base, None);
 }
 
 /// The migration runs on the jobs of a real queue: nothing of them is lost.

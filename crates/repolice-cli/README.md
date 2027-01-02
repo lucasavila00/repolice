@@ -18,6 +18,7 @@ It is a program, so it exports no Rust.
 
 | Command | What it does |
 | --- | --- |
+| `repolice lint` | It says what in `repolice.json` wastes work, such as a package that is too small for a task of its own. It sends nothing. With a warning, it fails |
 | `repolice push --full-after-hours <hours> <url>` | It sends each rule and package of the last commit, with their hashes of git, and prints how many need a new look. A package that did not change for these hours gets a full look after the look at its changes. The number has no default, because each full look costs money |
 
 It refuses a rule or a package with changes that are not in a commit, and a commit that no remote has.

@@ -143,6 +143,10 @@ page?: number | null | undefined, };
  */
 export type Finding = { 
 /**
+ * The path of the file from the root of the repository.
+ */
+path: string, 
+/**
  * The sentence of the rule.
  */
 sentence: string, 

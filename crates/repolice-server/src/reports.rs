@@ -1,6 +1,7 @@
 //! The data of the pages with the reports. They only read.
 
 use chrono::{DateTime, Utc};
+use repolice_core::path_of;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -180,6 +181,8 @@ pub struct Review {
 pub struct Finding {
     #[serde(flatten)]
     pub row: ReportRow,
+    /// The path of the file from the root of the repository.
+    pub path: String,
     /// The sentence of the rule.
     pub sentence: String,
     /// What the last review says.
@@ -298,6 +301,7 @@ pub async fn finding(database: &PgPool, id: i64) -> Result<Option<Finding>, Fail
         vec![]
     };
     Ok(Some(Finding {
+        path: path_of(&found.package, &found.file),
         row: ReportRow {
             id: found.id,
             repository: found.repository,
