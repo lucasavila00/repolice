@@ -177,7 +177,7 @@ async fn need(database: &PgPool) -> i64 {
 }
 
 async fn answer(database: &PgPool, task: &Taken, answer: Answer) -> Result<&'static str, String> {
-    done(database, &models(), &task.ticket, &answer).await.unwrap().map(|ended| ended.said)
+    done(database, &task.ticket, &answer).await.unwrap().map(|ended| ended.said)
 }
 
 #[sqlx::test]
