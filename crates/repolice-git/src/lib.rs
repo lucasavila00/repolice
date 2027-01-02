@@ -14,16 +14,24 @@
 //! | --- | --- |
 //! | `open` | It finds the packages of the checkout at a folder |
 //! | `checks` | It gives each rule and package of the last commit, with their hashes of git |
-//! | `pairs` | It gives each rule and package, or batch of packages |
-//! | `sizes` | It gives each package or batch, with its number of lines |
+//! | `product_hashes` | It gives the hash of each package without its tests: the test files, and the inline tests of Rust |
+//! | `pairs` | It gives each rule and package |
+//! | `batching` | It says which checks an AI does together |
+//! | `sizes` | It gives each package or batch of packages, with its number of lines |
 //! | `check_pushed` | It stops when no remote has the last commit: who does a check must be able to read it |
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+mod tests_of;
 
-use repolice_core::{Check, Checks, Config, Package, Pair, Unit, Workspace};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use repolice_core::{Batching, Check, Checks, Config, Package, Pair, Workspace};
 use serde::Deserialize;
+
+use crate::tests_of::{is_test, without_tests};
 
 const RULES: &str = "repolice/rules";
 
@@ -31,7 +39,7 @@ const RULES: &str = "repolice/rules";
 pub struct Repo {
     root: PathBuf,
     config: Config,
-    packages: Vec<Unit>,
+    packages: Vec<Package>,
 }
 
 /// The answer of `cargo metadata`, only what repolice reads.
@@ -76,35 +84,90 @@ impl Repo {
 
     /// A pair with the hashes that git has for it in the last commit.
     fn check(&self, Pair { rule, package }: &Pair) -> Result<Check, String> {
-        let hashes = |parts: &[String], path: fn(&str) -> String| {
-            let hashes: Result<Vec<_>, _> =
-                parts.iter().map(|part| self.hash(&path(part))).collect();
-            hashes.map(|hashes| hashes.join(" "))
-        };
-        let batch = |unit: &Unit| if unit.parts.len() > 1 { unit.parts.clone() } else { vec![] };
         Ok(Check {
-            rule: rule.name.clone(),
-            package: package.name.clone(),
-            rule_hash: hashes(&rule.parts, rule_path)?,
-            package_hash: hashes(&package.parts, str::to_owned)?,
-            rules: batch(rule),
-            packages: batch(package),
+            rule_hash: self.hash(&rule_path(rule))?,
+            package_hash: self.hash(&package.0)?,
+            rule: rule.clone(),
+            package: package.0.clone(),
         })
     }
 
-    /// Each package or batch, and how many lines its files have: those that git knows and that are text.
-    pub fn sizes(&self) -> Result<Vec<(String, usize)>, String> {
-        let size = |unit: &Unit| {
-            let mut args = vec!["ls-files", "-z", "--"];
-            args.extend(unit.parts.iter().map(String::as_str));
-            let files = self.git(&args)?;
+    /// Which checks an AI does together.
+    pub fn batching(&self) -> &Batching {
+        &self.config.batching
+    }
+
+    /// The hash of each package without its tests, by its path. Call it after `checks`, which stops when the files are not those of the
+    /// last commit.
+    pub fn product_hashes(&self) -> Result<BTreeMap<String, String>, String> {
+        self.packages
+            .iter()
+            .map(|Package(one)| Ok((one.clone(), self.product_hash(one)?)))
+            .collect()
+    }
+
+    /// The hash of the list of the files of a package, without its tests.
+    fn product_hash(&self, package: &str) -> Result<String, String> {
+        let mut list = String::new();
+        // Each one is `<mode> <type> <hash>\t<path>`.
+        for line in
+            self.git(&["ls-tree", "-r", "-z", &format!("HEAD:{package}")])?.split_terminator('\0')
+        {
+            let (data, path) =
+                line.split_once('\t').ok_or("git ls-tree gave a line with no path.")?;
+            if is_test(path) {
+                continue;
+            }
+            let text = if path.ends_with(".rs") {
+                fs::read_to_string(self.root.join(package).join(path)).ok()
+            } else {
+                None
+            };
+            match text.as_deref().and_then(without_tests) {
+                // The hash that git has for this text: a file is the same before its first test comes.
+                Some(product) => {
+                    let (kind, _) =
+                        data.rsplit_once(' ').ok_or("git ls-tree gave a line with no hash.")?;
+                    list += &format!("{kind} {}\t{path}\n", self.hash_text(&product)?);
+                }
+                None => list += &format!("{line}\n"),
+            }
+        }
+        self.hash_text(&list)
+    }
+
+    /// The hash that git gives to a file with this text.
+    fn hash_text(&self, text: &str) -> Result<String, String> {
+        let failed = |error: std::io::Error| format!("Cannot run git hash-object: {error}.");
+        let mut git = Command::new("git")
+            .args(["hash-object", "--stdin"])
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        // It goes away at the end of the line, so git sees the end of the text.
+        git.stdin.take().ok_or("git has no input.")?.write_all(text.as_bytes()).map_err(failed)?;
+        let output = git.wait_with_output().map_err(failed)?;
+        if !output.status.success() {
+            return Err("git hash-object failed.".to_owned());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
+    }
+
+    /// Each package or batch of packages, and how many lines its files have: those that git knows and that are text.
+    pub fn sizes(&self) -> Result<BTreeMap<String, usize>, String> {
+        let mut sizes = BTreeMap::new();
+        for Package(package) in &self.packages {
+            let files = self.git(&["ls-files", "-z", "--", package])?;
             // A link or a file that is deleted here has no text.
             let texts = files
                 .split_terminator('\0')
                 .filter_map(|file| fs::read_to_string(self.root.join(file)).ok());
-            Ok((unit.name.clone(), texts.map(|text| text.lines().count()).sum()))
-        };
-        self.packages.iter().map(size).collect()
+            *sizes.entry(self.config.batching.of_package(package)).or_default() +=
+                texts.map(|text| text.lines().count()).sum::<usize>();
+        }
+        Ok(sizes)
     }
 
     /// Stops when no branch of a remote has the last commit.
@@ -127,9 +190,9 @@ impl Repo {
                 .ok_or(format!("{RULES}/{file} is not a rule: a rule is a .md file."))?;
             rules.push(rule.to_owned());
         }
-        let rules = self.config.rules(rules)?;
-        let of_package = |package: &Unit| {
-            let pair = |rule: &Unit| Pair { package: package.clone(), rule: rule.clone() };
+        self.config.check_rules(&rules)?;
+        let of_package = |package: &Package| {
+            let pair = |rule: &String| Pair { package: package.clone(), rule: rule.clone() };
             rules.iter().map(pair).collect::<Vec<_>>()
         };
         Ok(self.packages.iter().flat_map(of_package).collect())
@@ -138,7 +201,7 @@ impl Repo {
     /// Stops when the rules or the packages are not as in the last commit: the hashes are those of git.
     fn check_committed(&self) -> Result<(), String> {
         let mut args = vec!["status", "--porcelain", "--", RULES];
-        args.extend(self.packages.iter().flat_map(|unit| &unit.parts).map(String::as_str));
+        args.extend(self.packages.iter().map(|package| &*package.0));
         match self.git(&args)?.trim_end() {
             "" => Ok(()),
             changes => Err(format!(

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (\n             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR packages ? $2)) AS \"is_known!\"",
+  "query": "SELECT EXISTS (\n             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR package = $2)) AS \"is_known!\"",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "b2a4059ed78f612d768c386116a4b89260304d5586e998056860d49fdcac549c"
+  "hash": "5119c5f048a88cb625d3433915b066157bdb6da265b22a3c50d98d0a5229003e"
 }

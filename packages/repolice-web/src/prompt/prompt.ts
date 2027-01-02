@@ -55,9 +55,9 @@ function tasks(kind: "suspect" | "hint" | "review" | "decide"): readonly Part[] 
     "Do each task in its own new subagent, at most ",
     at("most"),
     " at the same time.\n\n",
-    `The subagent itself calls take of the MCP server repolice (one task, kind ${kind}, and as model the exact name of the model that the subagent runs on, with its version, and not yours), reads the code in `,
+    `The subagent itself calls take of the MCP server repolice one time (it can give a few small tasks together, kind ${kind}, and as model the exact name of the model that the subagent runs on, with its version, and not yours), reads the code in `,
     at("folder"),
-    ", changes no file, calls done, runs the command that it gives, and only then answers you with the line that done or take gives for it. Only that line says what is left: show me the last one at the end. When take refuses, try no other model name: stop, and tell me what it says.\n\n",
+    ", changes no file, calls done for each task, runs the command that it gives, and only then answers you with the line that done or take gives for it. Only that line says what is left: show me the last one at the end. When take refuses, try no other model name: stop, and tell me what it says.\n\n",
     `You take no task and read no code. Do no tasks of another kind. Commit nothing and open no pull request: the result is in the queue.`,
   ];
 }

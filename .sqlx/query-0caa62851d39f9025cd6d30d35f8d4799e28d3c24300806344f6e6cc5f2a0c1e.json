@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = ANY($5) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND ($6::JSONB IS NULL OR NOT data @> $6)\n                   AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token, result",
+  "query": "UPDATE jobs SET lock_token = $1, locked_by = $2, attempts = attempts + 1, taken_at = now(),\n               locked_until = now() + make_interval(secs => $3)\n             WHERE id = (\n               SELECT id FROM jobs AS job\n                 WHERE queue = $4 AND name = ANY($5) AND finished_at IS NULL\n                   AND (locked_until IS NULL OR locked_until <= now())\n                   AND ($6::JSONB IS NULL OR NOT data @> $6)\n                   AND ($7::JSONB IS NULL OR data @> $7)\n                   AND NOT EXISTS (SELECT FROM paused_queues AS paused WHERE paused.queue = job.queue)\n                   AND NOT EXISTS (\n                     SELECT FROM paused_groups AS paused\n                       WHERE paused.queue = job.queue AND paused.\"group\" = job.\"group\")\n                 ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, queue, name, \"group\", data, lock_token, result",
   "describe": {
     "columns": [
       {
@@ -88,6 +88,7 @@
         "Float8",
         "Text",
         "TextArray",
+        "Jsonb",
         "Jsonb"
       ]
     },
@@ -101,5 +102,5 @@
       true
     ]
   },
-  "hash": "61198e4cecfd61699564677a37bf64cb848500c89f7c870aa967767ce4c53506"
+  "hash": "0caa62851d39f9025cd6d30d35f8d4799e28d3c24300806344f6e6cc5f2a0c1e"
 }

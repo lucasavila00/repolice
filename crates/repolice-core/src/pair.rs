@@ -1,8 +1,10 @@
 //! A pair is one rule and one package, the unit of the work.
+use std::collections::BTreeMap;
 use std::fmt::{self, Display};
-use std::slice::from_ref;
 
 use serde::{Deserialize, Serialize};
+
+use crate::config::Batching;
 
 /// A package: the path of a workspace member, from the root of the repository.
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -14,53 +16,26 @@ impl Display for Package {
     }
 }
 
-/// One side of a check: a rule or a package, or a batch of them.
-#[derive(Clone)]
-pub struct Unit {
-    /// The name of the rule or the path of the package. Of a batch, `batch:` and its name.
-    pub name: String,
-    /// The rules or the packages.
-    pub parts: Vec<String>,
-}
-
-/// The two sides of a check.
+/// A rule and a package.
 pub struct Pair {
-    /// The rule, or the batch of rules.
-    pub rule: Unit,
-    /// The package, or the batch of packages.
-    pub package: Unit,
+    /// The name of the rule.
+    pub rule: String,
+    /// The package.
+    pub package: Package,
 }
 
 /// A pair with its hashes of git: with the same hashes, the same check is not necessary again.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
-    /// The name of the rule, which is that of its file in `repolice/rules` with no `.md`, or of a batch of rules.
+    /// The name of the rule, which is that of its file in `repolice/rules` with no `.md`.
     pub rule: String,
-    /// The path of the package, or the name of a batch of packages.
+    /// The path of the package.
     pub package: String,
-    /// The hash of the file of the rule. Of a batch, those of all its rules.
+    /// The hash of the file of the rule.
     pub rule_hash: String,
-    /// The hash of the folder of the package. Of a batch, those of all its packages.
+    /// The hash of the folder of the package.
     pub package_hash: String,
-    /// Only of a batch of rules: their names.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rules: Vec<String>,
-    /// Only of a batch of packages: their paths.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub packages: Vec<String>,
-}
-
-impl Check {
-    /// Its rules: one, or those of the batch.
-    pub fn all_rules(&self) -> &[String] {
-        if self.rules.is_empty() { from_ref(&self.rule) } else { &self.rules }
-    }
-
-    /// Its packages: one, or those of the batch.
-    pub fn all_packages(&self) -> &[String] {
-        if self.packages.is_empty() { from_ref(&self.package) } else { &self.packages }
-    }
 }
 
 /// The checks of a commit.
@@ -79,6 +54,13 @@ pub struct Checks {
 pub struct Push {
     /// A package that did not change for these hours gets a look at all its code, when its last look was only about a change.
     pub full_after_hours: u16,
+    /// If a change of only tests needs no new look.
+    pub skip_test_changes: bool,
+    /// The hash of each package without its tests, by its path. It is there with each value of `skip_test_changes`, so
+    /// a push with one value does not change what one with the other value compares.
+    pub product_hashes: BTreeMap<String, String>,
+    /// Which checks an AI does together.
+    pub batching: Batching,
     /// All the checks of the commit.
     pub checks: Checks,
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reports SET state = 'closed', level = NULL, why = $2, reviewed_at = now()\n           WHERE repository = $1 AND state IN ('initial', 'right')\n             AND NOT EXISTS (\n               SELECT FROM checks\n                 WHERE checks.repository = $1 AND checks.rule = reports.rule AND checks.package = reports.package)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d1c011722c4682d81f3b42c0982fa4d7fb97d85dda6697191d59a9d2f7cbe91"
+}

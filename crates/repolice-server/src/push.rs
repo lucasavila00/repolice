@@ -54,6 +54,7 @@ pub async fn push(
         input.insert("commit".to_owned(), (&*sent.checks.commit).into());
         input.insert("checks".to_owned(), sent.checks.checks.len().into());
         input.insert("full_after_hours".to_owned(), sent.full_after_hours.into());
+        input.insert("skip_test_changes".to_owned(), sent.skip_test_changes.into());
     }
     let call = Started::new(&server.database, "upload", None, &input).await;
     let (ending, status, said) = if expires_at <= now()? {

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET batch = sent.batch, product_hash = COALESCE(NULLIF(product_hash, ''), sent.hash)\n           FROM UNNEST($2::TEXT[], $3::TEXT[], $4::TEXT[], $5::TEXT[]) AS sent (rule, package, batch, hash)\n           WHERE repository = $1 AND checks.rule = sent.rule AND checks.package = sent.package",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dd90941d177ba2f621485d2269e884f71eb64724061a1253b1aed8b26d054e17"
+}
