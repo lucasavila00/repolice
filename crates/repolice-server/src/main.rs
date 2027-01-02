@@ -18,7 +18,7 @@
 //! | `done` | It checks the form of the answer and saves it. The places of a `suspect` or a `hint` task become reports. After the `suspect` task, the open reports of this rule and package become a `review` task, and then a second one for another model. A hint moves nothing: its places wait for this review, and when it comes later, its new places have a review of their own. The reports on which the two reviews do not agree become a `decide` task. A report that was wrong comes back only when it is found again and the text of its rule changed. When the rule or the package changed during a look, its places are saved and the look does not count |
 //! | `fail` | It ends the work on a task with the reason. A `suspect` or a `hint` task ends, and its check still needs the look. The same model gets this check after all the others, and after three failures not before its code changes. Another task is for another AI, and ends after three attempts |
 //! | `release` | It frees the task of a cancelled agent, by its number. The old ticket stops, and this is no failure |
-//! | `reports` | It lists the checked reports that are open |
+//! | `reports` | With no package: how many checked reports are open in each package, and of which rules. With a package: these reports, each with its number, in parts of about 40 KB |
 //!
 //! | Path | Who calls it |
 //! | --- | --- |
@@ -54,6 +54,7 @@
 
 mod activity;
 mod answer;
+mod checked;
 mod checks;
 mod config;
 mod issuer;

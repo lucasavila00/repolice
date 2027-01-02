@@ -42,7 +42,7 @@ Say this to your AI, in a checkout of the repository:
 | "Do the hint tasks of repolice for `<owner>/<name>` until a subagent answers NO hint TASK, each one in its own new subagent" | The same search, by other models. It finds more places, and the reviews check them |
 | "Do the review tasks of repolice for `<owner>/<name>` until a subagent answers NO review TASK, each one in its own new subagent" | The AI checks each report. Two different models do it, so say it to an AI of each one. Cheap models are enough |
 | "Do the decide tasks of repolice for `<owner>/<name>` until a subagent answers NO decide TASK, each one in its own new subagent" | The AI decides on the reports on which the two reviews do not agree. Use a strong model |
-| "Show me the checked reports of repolice for `<owner>/<name>`" | The AI lists the result |
+| "Show me the checked reports of repolice for `<owner>/<name>`" | The AI shows the number for each package, and reads the reports of one package at a time |
 
 What the AI needs for each one:
 

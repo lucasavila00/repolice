@@ -124,6 +124,9 @@ pub enum Outcome {
 /// A report, as a review and a reader of the checked reports see it.
 #[derive(Debug, Serialize)]
 pub struct Report {
+    /// Its number. The AI of a task does not need it.
+    #[serde(skip)]
+    pub id: i64,
     pub rule: String,
     pub package: String,
     pub file: String,
@@ -489,7 +492,7 @@ pub async fn take(
     let reports = if task.base.is_some() {
         sqlx::query_as!(
             Report,
-            "SELECT rule, package, file, code, sentence, fact, state, why FROM reports
+            "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports
                WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')
                ORDER BY id",
             repository,
@@ -501,7 +504,7 @@ pub async fn take(
     } else {
         sqlx::query_as!(
             Report,
-            "SELECT rule, package, file, code, sentence, fact, state, why FROM reports WHERE id = ANY($1)
+            "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports WHERE id = ANY($1)
                ORDER BY array_position($1, id)",
             &task.reports,
         )
@@ -825,6 +828,21 @@ async fn review(
     Ok(())
 }
 
+/// If the last push of the repository had this package. With none: if the repository has checks.
+pub async fn is_known(
+    database: &PgPool,
+    repository: &str,
+    package: Option<&str>,
+) -> Result<bool, Failure> {
+    let is_known = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT FROM checks WHERE repository = $1 AND ($2::TEXT IS NULL OR package = $2)) AS "is_known!""#,
+        repository,
+        package,
+    );
+    Ok(is_known.fetch_one(database).await?)
+}
+
 /// The checked reports of a repository that are open, and how many reports wait for a review.
 pub async fn checked(
     database: &PgPool,
@@ -833,7 +851,7 @@ pub async fn checked(
 ) -> Result<(Vec<Report>, i64), Failure> {
     let reports = sqlx::query_as!(
         Report,
-        "SELECT rule, package, file, code, sentence, fact, state, why FROM reports
+        "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports
            WHERE repository = $1 AND state = 'right' AND ($2::TEXT IS NULL OR package = $2)
            ORDER BY package, rule, file, id",
         repository,

@@ -78,7 +78,7 @@ export const PROMPTS: Readonly<Record<Work, readonly Part[]>> = {
   reports: [
     "Call reports of the MCP server repolice for ",
     at("repository"),
-    ", and show me the checked reports: first a table with the number for each package, and then the five most important ones, each with its file and what is wrong. Change nothing.",
+    " with no package, and show me a table with the number of checked reports for each package. Then call it for the three packages with the most reports, one package at a time and all its parts, and show me the five most important ones, each with its number, its file and what is wrong. Change nothing.",
   ],
 };
 

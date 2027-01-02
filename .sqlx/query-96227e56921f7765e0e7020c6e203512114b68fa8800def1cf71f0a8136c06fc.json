@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT rule, package, file, code, sentence, fact, state, why FROM reports\n               WHERE repository = $1 AND rule = $2 AND package = $3 AND state IN ('initial', 'right')\n               ORDER BY id",
+  "query": "SELECT id, rule, package, file, code, sentence, fact, state, why FROM reports\n           WHERE repository = $1 AND state = 'right' AND ($2::TEXT IS NULL OR package = $2)\n           ORDER BY package, rule, file, id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "rule",
         "type_info": "Text",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "package",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "file",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "code",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "sentence",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "fact",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "why",
         "type_info": "Text",
         "origin": {
@@ -95,7 +106,6 @@
     "parameters": {
       "Left": [
         "Text",
-        "Text",
         "Text"
       ]
     },
@@ -107,8 +117,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "739d9f8ded85e0c8035a33880b9be2738db83e2aa1d89519798ed28ffaedd865"
+  "hash": "96227e56921f7765e0e7020c6e203512114b68fa8800def1cf71f0a8136c06fc"
 }
