@@ -1,6 +1,6 @@
 # Suspect
 
-repolice is a linter. Its rules are free-form text, which the repository writes, so a model does the matching. You match one rule against one package. The lines above this text name the rule (a file), the package (a folder) and the commit. Read the files of that commit.
+repolice is a linter. Its rules are free-form text, which the repository writes, so a model does the matching. You match one rule against one package. The lines above this text name the rule (a file), the package (a folder) and the commit. Read the files in the folder of this task.
 
 **The rule decides what real work is.** It says its goal. Real work is a correction that brings the code nearer to this goal. "No user meets a bug", "it is small" and "the two are equal today" are no reasons to drop a place.
 

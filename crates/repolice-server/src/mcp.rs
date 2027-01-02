@@ -322,7 +322,8 @@ impl Tools {
                 Ok(match ended {
                     Ok(Ended { said, line }) => {
                         let text = format!(
-                            "{said} Take no other task. Your last message is this line, and nothing more:\n\n{line}"
+                            "{said} Take no other task.\n\n{}\n\nYour last message is this line, and nothing more:\n\n{line}",
+                            remove_folder(&ticket),
                         );
                         let line = Some(format!("{said} {line}"));
                         Said { line, ..Said::new(Ending::Ok, text) }
@@ -338,7 +339,9 @@ impl Tools {
         match read(input) {
             Ok(FailInput { ticket, why }) => {
                 let ended = checks::fail(&self.database, &ticket, &why).await?;
-                Ok(Said::of(ended.map(|()| "The task is free for another AI.".to_owned())))
+                Ok(Said::of(ended.map(|()| {
+                    format!("The task is free for another AI. {}", remove_folder(&ticket))
+                })))
             }
             Err(said) => Ok(said),
         }
@@ -422,14 +425,26 @@ pub fn no_task(kinds: &[Kind], model: &str, Left { wait, second_reviews, line }:
     )
 }
 
+/// The folder with the files of one task, on the computer of the AI. Another AI that gets the same task later has another ticket, and
+/// so another folder.
+fn folder(ticket: &str) -> String {
+    format!("/tmp/repolice/{}", ticket.chars().take(12).collect::<String>())
+}
+
+/// What an AI does when its task has an end.
+fn remove_folder(ticket: &str) -> String {
+    format!("Now remove the folder of this task: rm -rf {}", folder(ticket))
+}
+
 /// A task, as the AI reads it: what is its own, and then the prompt of its kind.
 pub fn told(repository: &str, task: &Taken) -> Result<String, Failure> {
     let Taken { kind, ticket, task: Task { commit, check, before, base, .. }, reports, .. } = task;
     let Check { rule, package, .. } = check;
     let mut text = format!(
         "Ticket: {ticket}\nRepository: https://github.com/{repository}\nCommit: {commit}\n\
-         Rule: repolice/rules/{rule}.md\nPackage: {package}\n"
+         Rule: repolice/rules/{rule}.md\nPackage: {package}\n\n"
     );
+    text += &format!(include_str!("../prompts/files.md"), commit = commit, folder = folder(ticket));
     if kind.is_look() {
         if let Some(base) = base {
             let place = |report: &Report| json!({ "file": report.file, "code": report.code, "rule": report.sentence });
